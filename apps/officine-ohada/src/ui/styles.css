@@ -53,6 +53,7 @@ h2 { font-size: 1rem; margin: 0; font-weight: 600; color: var(--texte-doux); }
   border-radius: 12px; padding: 0.75rem;
 }
 .montant { margin: 0.25rem 0 0; font-size: 1.1rem; font-weight: 700; overflow-wrap: anywhere; }
+.avis { margin: 0 0 1rem; border-left: 4px solid var(--vert); }
 
 .liens { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 1.5rem; }
 .bouton {

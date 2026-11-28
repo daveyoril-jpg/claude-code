@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useDepot, useVersion } from './DepotContext';
+import { useDepot, useStockagePersistant, useVersion } from './DepotContext';
 import { balance } from '../domain/balance';
 import { formaterMontant, type Montant } from '../domain/montant';
 import type { Operation, TypeOperation } from '../domain/types';
@@ -22,6 +22,7 @@ function dateIso(d: Date): string {
 export function Accueil() {
   const depot = useDepot();
   const { version } = useVersion();
+  const stockagePersistant = useStockagePersistant();
   const [chiffres, setChiffres] = useState<Chiffres | null>(null);
 
   useEffect(() => {
@@ -64,6 +65,11 @@ export function Accueil() {
   ];
   return (
     <>
+      {stockagePersistant === false && (
+        <p className="carte avis" role="note">
+          Vos données sont gardées sur cet appareil. Pensez à télécharger une sauvegarde régulièrement (Paramètres → Sauvegarde).
+        </p>
+      )}
       <div className="grille">
         {cartes.map(([titre, m]) => (
           <section key={titre} className="carte">

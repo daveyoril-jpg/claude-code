@@ -122,6 +122,8 @@ describe('écran Paramètres', () => {
     await Depot.ouvrir(nom);
     monter(nom);
     const u = userEvent.setup();
+    expect(await screen.findByText("La restauration n'est possible que sur une application vide (nouvel appareil ou navigateur).")).toBeTruthy();
+    expect(screen.queryByText(/remplace toutes les données/)).toBeNull();
     await u.click(await screen.findByRole('button', { name: 'Télécharger la sauvegarde' }));
     await waitFor(() => expect(URL.createObjectURL).toHaveBeenCalled());
     const fichier = new File(['pas un classeur'], 'x.xlsx');

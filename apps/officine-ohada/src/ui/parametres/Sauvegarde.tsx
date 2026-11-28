@@ -23,7 +23,7 @@ export function Sauvegarde() {
 
   async function restaurer(fichier: File | undefined) {
     if (!fichier) return;
-    if (!window.confirm('La restauration remplace toutes les données de cet appareil. Continuer ?')) return;
+    if (!window.confirm('Restaurer cette sauvegarde sur cet appareil ? Elle n\'est possible que si l\'application est vide. Continuer ?')) return;
     setErreur('');
     setMessage('');
     try {
@@ -41,7 +41,7 @@ export function Sauvegarde() {
       <div className="actions">
         <button type="button" className="bouton" onClick={sauvegarder}>Télécharger la sauvegarde</button>
       </div>
-      <p className="aide">La restauration remplace toutes les données actuelles.</p>
+      <p className="aide">La restauration n'est possible que sur une application vide (nouvel appareil ou navigateur).</p>
       <label className="champ">
         <span>Restaurer une sauvegarde</span>
         <input type="file" accept=".xlsx" onChange={(e) => { restaurer(e.target.files?.[0]); e.target.value = ''; }} />

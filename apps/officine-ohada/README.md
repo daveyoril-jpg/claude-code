@@ -41,7 +41,7 @@ npx vite preview  # aperçu local du build
 
 ## Limites de cette première version
 
-- **Les données restent sur l'appareil** (IndexedDB du navigateur) : pas de compte, pas de synchronisation entre appareils, pas de sauvegarde en ligne. Vider les données du navigateur efface la comptabilité ; utilisez l'export Excel pour en garder une copie.
+- **Les données restent sur l'appareil** (IndexedDB du navigateur) : pas de compte, pas de synchronisation entre appareils, pas de sauvegarde en ligne. L'application demande au navigateur un stockage persistant ; s'il le refuse, l'accueil le signale. Vider les données du navigateur efface la comptabilité ; téléchargez régulièrement une sauvegarde (Paramètres → Sauvegarde) pour en garder une copie.
 - La synchronisation et les rôles viennent dans le plan 2, la clôture et les états SYSCOHADA dans le plan 3, la DSF dans le plan 4.
-- Excel : la bibliothèque `xlsx` est figée en version **0.18.5** (dernière version publiée sur npm ; les versions plus récentes ne sont distribuées que par cdn.sheetjs.com). Elle est utilisée uniquement pour lire les fichiers que l'utilisateur choisit lui-même d'importer.
+- Excel : la bibliothèque `xlsx` est figée en version **0.18.5** (dernière version publiée sur npm ; les versions plus récentes ne sont distribuées que par cdn.sheetjs.com). Elle sert à lire les fichiers que l'utilisateur choisit lui-même d'importer (opérations, sauvegarde à restaurer) et à écrire les fichiers qu'il télécharge (modèle de saisie, export comptable, sauvegarde).
 - Taux et statut de TVA des médicaments : valeurs par défaut à vérifier (statut « à vérifier », exonéré par défaut), modifiables dans les Paramètres.

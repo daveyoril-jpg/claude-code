@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
-import { cleanup, render, screen, within } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { DepotProvider } from './DepotContext';
 import { Depot } from '../data/depot';
@@ -12,7 +12,19 @@ const nomUnique = () => `test-app-${Date.now()}-${compteur++}`;
 afterEach(() => {
   cleanup();
   window.location.hash = '';
+  delete (navigator as { storage?: unknown }).storage;
 });
+
+const AVIS_STOCKAGE = /Vos données sont gardées sur cet appareil\. Pensez à télécharger une sauvegarde régulièrement \(Paramètres → Sauvegarde\)\./;
+
+function simulerStockage(persisted: boolean | 'erreur') {
+  const storage = {
+    persist: vi.fn(() => (persisted === 'erreur' ? Promise.reject(new Error('refus')) : Promise.resolve(persisted))),
+    persisted: vi.fn(() => (persisted === 'erreur' ? Promise.reject(new Error('refus')) : Promise.resolve(persisted))),
+  };
+  Object.defineProperty(navigator, 'storage', { value: storage, configurable: true });
+  return storage;
+}
 
 describe('coque de l\'application', () => {
   it('affiche les 5 entrées de navigation principales', async () => {
@@ -36,6 +48,33 @@ describe('coque de l\'application', () => {
     const carte = (await screen.findByText('Ventes du jour')).closest('section')!;
     expect(carte.querySelector('.montant')!.textContent).toBe(formaterMontant(200000));
     expect(carte.textContent).toMatch(/200\s000\sFCFA/);
+  });
+
+  it('demande un stockage persistant et avertit sur l\'accueil s\'il est refusé', async () => {
+    const storage = simulerStockage(false);
+    render(<DepotProvider nom={nomUnique()}><App /></DepotProvider>);
+    expect(await screen.findByText(AVIS_STOCKAGE)).toBeTruthy();
+    expect(storage.persist).toHaveBeenCalled();
+  });
+
+  it('n\'avertit pas quand le stockage est persistant, ni sans API de stockage', async () => {
+    simulerStockage(true);
+    render(<DepotProvider nom={nomUnique()}><App /></DepotProvider>);
+    await screen.findByText('Ventes du jour');
+    await waitFor(() => expect(navigator.storage.persisted).toHaveBeenCalled());
+    expect(screen.queryByText(AVIS_STOCKAGE)).toBeNull();
+    cleanup();
+
+    simulerStockage('erreur');
+    render(<DepotProvider nom={nomUnique()}><App /></DepotProvider>);
+    expect(await screen.findByText('Ventes du jour')).toBeTruthy();
+    expect(screen.queryByText(AVIS_STOCKAGE)).toBeNull();
+    cleanup();
+
+    delete (navigator as { storage?: unknown }).storage;
+    render(<DepotProvider nom={nomUnique()}><App /></DepotProvider>);
+    expect(await screen.findByText('Ventes du jour')).toBeTruthy();
+    expect(screen.queryByText(AVIS_STOCKAGE)).toBeNull();
   });
 
   it('retombe sur l\'accueil pour une adresse inconnue', async () => {
