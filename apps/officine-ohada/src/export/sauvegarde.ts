@@ -1,5 +1,7 @@
 import * as XLSX from 'xlsx';
 import type { Depot, DonneesDepot } from '../data/depot';
+import { ErreurSaisie, estEquilibree } from '../domain/ecritures';
+import type { Ecriture, Operation } from '../domain/types';
 import { versClasseur } from './excel';
 
 const VERSION_FORMAT = 1;
@@ -19,6 +21,14 @@ const COLONNES_JSON: Record<Table, string[]> = {
 
 const TABLES = Object.keys(COLONNES_JSON) as Table[];
 
+function lireJson(v: unknown, feuille: string, colonne: string): unknown {
+  try {
+    return JSON.parse(String(v));
+  } catch {
+    throw new ErreurSaisie(`Sauvegarde corrompue : cellule illisible dans la feuille « ${feuille} », colonne « ${colonne} ».`);
+  }
+}
+
 function enFeuille(lignes: Ligne[], json: string[]): (string | number | boolean | null)[][] {
   const colonnes = [...new Set(lignes.flatMap((l) => Object.keys(l)))];
   return [
@@ -33,15 +43,14 @@ function enFeuille(lignes: Ligne[], json: string[]): (string | number | boolean 
   ];
 }
 
-function depuisFeuille(ws: XLSX.WorkSheet | undefined, json: string[]): Ligne[] {
-  if (!ws) return [];
+function depuisFeuille(ws: XLSX.WorkSheet, json: string[], nom_feuille: string): Ligne[] {
   const [entetes = [], ...lignes] = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, raw: true, defval: null });
   return lignes.map((cellules) => {
     const l: Ligne = {};
     entetes.forEach((nom, i) => {
       const v = cellules[i];
       if (v === null || v === undefined) return;
-      l[String(nom)] = json.includes(String(nom)) ? JSON.parse(String(v)) : v;
+      l[String(nom)] = json.includes(String(nom)) ? lireJson(v, nom_feuille, String(nom)) : v;
     });
     return l;
   });
@@ -59,23 +68,48 @@ export async function exporterSauvegarde(d: Depot): Promise<ArrayBuffer> {
   ]);
 }
 
+function verifier(d: DonneesDepot): void {
+  if (d.parametres.length === 0) throw new ErreurSaisie('Sauvegarde incomplète : aucun paramètre.');
+  const ids = new Set<string>();
+  for (const o of d.operations as Partial<Operation>[]) {
+    if (!o.id || !o.date || !o.type || typeof o.montantTTC !== 'number') {
+      throw new ErreurSaisie('Sauvegarde corrompue : une opération n\'a pas d\'identifiant, de date, de type ou de montant.');
+    }
+    ids.add(o.id);
+  }
+  for (const e of d.ecritures as Partial<Ecriture>[]) {
+    if (!e.id || !e.date || !e.journal || !Array.isArray(e.lignes)) {
+      throw new ErreurSaisie('Sauvegarde corrompue : une écriture n\'a pas d\'identifiant, de date, de journal ou de lignes.');
+    }
+    if (!estEquilibree(e as Ecriture)) {
+      throw new ErreurSaisie(`Sauvegarde corrompue : l'écriture ${e.id} est déséquilibrée (débit différent du crédit).`);
+    }
+    if (e.operationId != null && !ids.has(e.operationId)) {
+      throw new ErreurSaisie(`Sauvegarde corrompue : l'écriture ${e.id} renvoie à une opération absente.`);
+    }
+  }
+}
+
 export async function restaurerSauvegarde(d: Depot, donnees: ArrayBuffer): Promise<void> {
   if (!(await d.estVide())) {
-    throw new Error('Restauration impossible : le dépôt est non vide (des opérations ou écritures existent déjà).');
+    throw new ErreurSaisie('Restauration impossible : le dépôt est non vide (des opérations ou écritures existent déjà).');
   }
   let wb: XLSX.WorkBook;
   try {
     wb = XLSX.read(new Uint8Array(donnees), { type: 'array' });
   } catch {
-    throw new Error('Fichier de sauvegarde illisible.');
+    throw new ErreurSaisie('Fichier de sauvegarde illisible.');
   }
-  const meta = depuisFeuille(wb.Sheets['meta'], ['valeur']) as { cle: string; valeur: unknown }[];
+  for (const nom of [...TABLES, 'meta']) {
+    if (!wb.Sheets[nom]) throw new ErreurSaisie(`Sauvegarde incomplète : la feuille « ${nom} » est absente.`);
+  }
+  const meta = depuisFeuille(wb.Sheets['meta'], ['valeur'], 'meta') as { cle: string; valeur: unknown }[];
   const version = meta.find((m) => m.cle === CLE_FORMAT)?.valeur;
   if (version !== VERSION_FORMAT) {
-    throw new Error(`Version de sauvegarde inconnue : ${String(version ?? 'absente')}.`);
+    throw new ErreurSaisie(`Version de sauvegarde inconnue : ${String(version ?? 'absente')}.`);
   }
-  const lire = (t: Table) => depuisFeuille(wb.Sheets[t], COLONNES_JSON[t]);
-  await d.importerTout({
+  const lire = (t: Table) => depuisFeuille(wb.Sheets[t], COLONNES_JSON[t], t);
+  const tout = {
     parametres: lire('parametres'),
     comptes: lire('comptes'),
     categories: lire('categories'),
@@ -83,5 +117,7 @@ export async function restaurerSauvegarde(d: Depot, donnees: ArrayBuffer): Promi
     // Une cellule vide est une écriture sans opération (ouverture) : null, pas absent.
     ecritures: lire('ecritures').map((e) => ({ ...e, operationId: e.operationId ?? null })),
     meta: meta.filter((m) => m.cle !== CLE_FORMAT),
-  } as unknown as DonneesDepot);
+  } as unknown as DonneesDepot;
+  verifier(tout);
+  await d.importerTout(tout);
 }

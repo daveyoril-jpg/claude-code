@@ -82,4 +82,43 @@ describe('sauvegarde', () => {
     const vide = await Depot.ouvrir('vide-' + crypto.randomUUID());
     await expect(restaurerSauvegarde(vide, faux)).rejects.toThrow(/Version de sauvegarde inconnue/);
   });
+
+  async function modifie(f: (XLSX: typeof import('xlsx'), wb: import('xlsx').WorkBook) => void) {
+    const XLSX = await import('xlsx');
+    const wb = XLSX.read(new Uint8Array(await exporterSauvegarde(d)), { type: 'array' });
+    f(XLSX, wb);
+    return XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
+  }
+
+  it('refuse une sauvegarde incomplète sans toucher au dépôt', async () => {
+    const faux = await modifie((X, wb) => {
+      delete wb.Sheets['comptes'];
+      wb.SheetNames = wb.SheetNames.filter((n) => n !== 'comptes');
+    });
+    const vide = await Depot.ouvrir('vide-' + crypto.randomUUID());
+    const avant = await vide.exporterTout();
+    await expect(restaurerSauvegarde(vide, faux)).rejects.toThrow(/« comptes » est absente/);
+    expect(await vide.exporterTout()).toEqual(avant);
+  });
+
+  it('refuse un JSON corrompu', async () => {
+    const faux = await modifie((X, wb) => {
+      const ws = wb.Sheets['ecritures'];
+      const col = (X.utils.sheet_to_json<string[]>(ws, { header: 1 })[0]).indexOf('lignes');
+      ws[X.utils.encode_cell({ r: 1, c: col })] = { t: 's', v: '{pas du json' };
+    });
+    const vide = await Depot.ouvrir('vide-' + crypto.randomUUID());
+    await expect(restaurerSauvegarde(vide, faux)).rejects.toThrow(/cellule illisible/);
+  });
+
+  it('refuse une écriture déséquilibrée', async () => {
+    const faux = await modifie((X, wb) => {
+      const ws = wb.Sheets['ecritures'];
+      const col = (X.utils.sheet_to_json<string[]>(ws, { header: 1 })[0]).indexOf('lignes');
+      ws[X.utils.encode_cell({ r: 1, c: col })] = { t: 's', v: JSON.stringify([{ compte: '521', debit: 100, credit: 0 }]) };
+    });
+    const vide = await Depot.ouvrir('vide-' + crypto.randomUUID());
+    await expect(restaurerSauvegarde(vide, faux)).rejects.toThrow(/déséquilibrée/);
+    expect(await vide.estVide()).toBe(true);
+  });
 });

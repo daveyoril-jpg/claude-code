@@ -136,14 +136,14 @@ export class Depot {
   /** Contenu brut de toutes les tables, pour la sauvegarde. */
   async exporterTout(): Promise<DonneesDepot> {
     const { db } = this;
-    return {
+    return db.transaction('r', [db.parametres, db.comptes, db.categories, db.operations, db.ecritures, db.meta], async () => ({
       parametres: await db.parametres.toArray(),
       comptes: await db.comptes.toArray(),
       categories: await db.categories.toArray(),
       operations: await db.operations.toArray(),
       ecritures: await db.ecritures.toArray(),
       meta: await db.meta.toArray(),
-    };
+    }));
   }
 
   /** Remplace tout le contenu (ids conservés) en une seule transaction. Refuse un dépôt non vide. */
