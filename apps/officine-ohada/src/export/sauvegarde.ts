@@ -91,6 +91,7 @@ function verifier(d: DonneesImportees): void {
 }
 
 export async function restaurerSauvegarde(d: Depot, donnees: ArrayBuffer): Promise<void> {
+  await d.verifierHorsOfficine();
   if (!(await d.estVide())) {
     throw new ErreurSaisie('Restauration impossible : le dépôt est non vide (des opérations ou écritures existent déjà).');
   }

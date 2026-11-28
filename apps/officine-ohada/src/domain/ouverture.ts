@@ -2,6 +2,9 @@ import { ErreurSaisie, estEquilibree } from './ecritures';
 import type { Ecriture, LigneEcriture } from './types';
 import type { Montant } from './montant';
 
+/** Identifiant fixe de l'écriture d'ouverture : une seule par officine, quel que soit l'appareil. */
+export const ID_OUVERTURE = 'ouverture';
+
 export interface SoldeOuverture { compte: string; montant: Montant; sens: 'debit' | 'credit' }
 
 /**
@@ -33,7 +36,7 @@ export function ecritureOuverture(
   else if (totalCredit > totalDebit) lignes.push({ compte: '104', debit: ecart, credit: 0 });
 
   const ecriture: Ecriture = {
-    id: crypto.randomUUID(),
+    id: ID_OUVERTURE,
     operationId: null,
     journal: 'AN',
     date,

@@ -5,6 +5,7 @@ import { Depot } from './depot';
 import { MAJ_DEFAUT } from '../sync/horloge';
 import { exporterSauvegarde, restaurerSauvegarde } from '../export/sauvegarde';
 import type { Operation } from '../domain/types';
+import { ErreurSaisie } from '../domain/ecritures';
 
 const vente: Omit<Operation, 'id'> = {
   date: '2026-03-05',
@@ -88,9 +89,34 @@ describe('Depot — métadonnées de synchronisation', () => {
     await d.enregistrerOuverture([{ compte: '571', montant: 500, sens: 'debit' }], '2026-01-01');
     const [an2] = await d.ecritures();
     const cles = (await d.fileSync()).map((f) => `${f.table}:${f.cle}`);
-    expect(cles.slice(0, 4)).toEqual(['parametres:courant', 'comptes:6011', `categories:${cat.id}`, `ecritures:${an1.id}`]);
-    expect(cles.slice(4).sort()).toEqual([`ecritures:${an1.id}`, `ecritures:${an2.id}`].sort());
+    // L'écriture d'ouverture a un identifiant fixe : la ressaisir la remplace.
+    expect([an1.id, an2.id]).toEqual(['ouverture', 'ouverture']);
+    expect(cles).toEqual(['parametres:courant', 'comptes:6011', `categories:${cat.id}`, 'ecritures:ouverture', 'ecritures:ouverture']);
     expect((await d.parametres()).maj).toBe((await d.fileSync())[0].maj);
+  });
+
+  it("ressaisir l'ouverture supprime une ancienne écriture AN à identifiant aléatoire", async () => {
+    const source = await Depot.ouvrir(nouveau());
+    await source.enregistrerOuverture([{ compte: '521', montant: 1000, sens: 'debit' }], '2026-01-01');
+    const tout = await source.exporterTout();
+    const d = await Depot.ouvrir(nouveau());
+    await d.importerTout({ ...tout, ecritures: tout.ecritures.map((e) => ({ ...e, id: 'ancienne-an' })) });
+    await d.enregistrerOuverture([{ compte: '571', montant: 500, sens: 'debit' }], '2026-01-01');
+    expect((await d.ecritures()).map((e) => e.id)).toEqual(['ouverture']);
+    expect((await d.fileSync()).map((f) => `${f.table}:${f.cle}`).sort()).toEqual(['ecritures:ancienne-an', 'ecritures:ouverture']);
+  });
+
+  it("refuse de restaurer une sauvegarde sur un appareil rattaché à une officine", async () => {
+    const source = await Depot.ouvrir(nouveau());
+    await source.ajouterOperation(vente);
+    const fichier = await exporterSauvegarde(source);
+    const d = await Depot.ouvrir(nouveau());
+    await d.ecrireMeta('officineId', 'off-1');
+    const message = 'Détachez d\'abord cet appareil de l\'officine pour restaurer une sauvegarde.';
+    await expect(restaurerSauvegarde(d, fichier)).rejects.toThrow(message);
+    await expect(restaurerSauvegarde(d, fichier)).rejects.toBeInstanceOf(ErreurSaisie);
+    await expect(d.importerTout(await source.exporterTout())).rejects.toThrow(message);
+    expect(await d.estVide()).toBe(true);
   });
 
   it("les valeurs par défaut ne sont pas mises en file et portent le maj « défaut »", async () => {

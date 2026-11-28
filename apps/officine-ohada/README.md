@@ -88,7 +88,7 @@ Vous aurez besoin d'une adresse e-mail et du dépôt de l'application (un dével
 
 ### Premier lancement
 
-Dans l'application, ouvrez **« Compte »** (depuis l'accueil ou les Paramètres), créez votre compte avec votre e-mail, puis créez votre officine : vous en êtes le propriétaire.
+Dans l'application, ouvrez **« Compte »** (depuis l'accueil ou les Paramètres) et créez votre compte avec votre e-mail. Supabase vous envoie alors un e-mail de confirmation : **cliquez sur le lien de cet e-mail avant de vous connecter pour la première fois** (sans cela, la connexion est refusée). Connectez-vous ensuite, puis créez votre officine : vous en êtes le propriétaire. Il en va de même pour chaque personne invitée.
 
 ## Synchronisation et rôles
 
@@ -100,6 +100,8 @@ Dans l'application, ouvrez **« Compte »** (depuis l'accueil ou les Paramètres
     - **saisie** : enregistre des opérations (et leurs écritures) ; consulte le reste sans le modifier.
 - **Inviter quelqu'un** : le propriétaire crée une invitation depuis « Compte » ; un code de 8 caractères est généré, valable 7 jours, à transmettre à la personne. Elle crée son compte, saisit le code et obtient le rôle prévu.
 - **Rejoindre une officine** exige un appareil vide (sans données locales) : sinon ces données se mélangeraient à celles de l'officine. Utilisez un autre navigateur ou un autre téléphone, ou videz d'abord l'appareil après une sauvegarde.
+- **Modification refusée** : si le serveur refuse une modification (par exemple une vente saisie hors ligne dans une période clôturée entre-temps), l'appareil reprend la version de l'officine et l'en-tête affiche « 1 modification refusée » ; le détail est dans « Compte ». Les autres modifications partent normalement.
+- **Restaurer une sauvegarde** n'est possible que sur un appareil détaché de l'officine.
 - **« Détacher cet appareil »** (dans « Compte ») coupe le lien entre l'appareil et l'officine ; faites-le avant de prêter ou de rendre un téléphone.
 - Isolation : un utilisateur ne voit jamais les données d'une officine dont il n'est pas membre (règles de sécurité testées avec `npm run test:sql`).
 

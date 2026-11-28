@@ -426,11 +426,12 @@ export class Depot {
       const anciennes = await db.ecritures.where('journal').equals('AN').toArray();
       await this.verifierPeriode(date, ...anciennes.map((e) => e.date));
       const maj = this.horloge.suivant();
-      for (const e of anciennes) {
+      // Identifiant fixe : deux appareils qui saisissent l'ouverture modifient la même écriture.
+      for (const e of anciennes.filter((e) => e.id !== ecriture.id)) {
         await db.ecritures.delete(e.id);
         await this.enFile('ecritures', e.id, maj);
       }
-      await db.ecritures.add({ ...ecriture, maj });
+      await db.ecritures.put({ ...ecriture, maj });
       await this.enFile('ecritures', ecriture.id, maj);
     });
     return { ecart };
@@ -459,8 +460,16 @@ export class Depot {
     }));
   }
 
+  /** Refuse une restauration sur un appareil rattaché à une officine en ligne. */
+  async verifierHorsOfficine(): Promise<void> {
+    if (await this.db.meta.get(CLE_OFFICINE)) {
+      throw new ErreurSaisie('Détachez d\'abord cet appareil de l\'officine pour restaurer une sauvegarde.');
+    }
+  }
+
   /**
-   * Remplace tout le contenu (ids et `maj` conservés) en une seule transaction. Refuse un dépôt non vide.
+   * Remplace tout le contenu (ids et `maj` conservés) en une seule transaction. Refuse un dépôt non vide
+   * ou rattaché à une officine.
    * Rien n'est mis en file ; les clés propres à l'appareil (identifiant, synchronisation) restent celles d'ici.
    */
   async importerTout(d: DonneesImportees): Promise<void> {
@@ -471,6 +480,7 @@ export class Depot {
       return { ...r, maj: r.maj ?? this.horloge.suivant() };
     });
     await db.transaction('rw', [db.parametres, db.comptes, db.categories, db.operations, db.ecritures, db.meta], async () => {
+      await this.verifierHorsOfficine();
       if (!(await this.estVide())) throw new ErreurSaisie('Restauration impossible : le dépôt est non vide.');
       const locales = (await db.meta.toArray()).filter((m) => CLES_APPAREIL.has(m.cle));
       await Promise.all([db.parametres.clear(), db.comptes.clear(), db.categories.clear(), db.meta.clear()]);

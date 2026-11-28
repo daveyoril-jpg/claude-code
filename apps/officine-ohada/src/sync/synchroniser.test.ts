@@ -359,6 +359,19 @@ describe('refus du serveur', () => {
       }
     }
   });
+
+  it("bilans d'ouverture saisis hors ligne sur deux appareils : une seule écriture AN, la plus récente", async () => {
+    await tel.enregistrerOuverture([{ compte: '521', montant: 1000, sens: 'debit' }], '2026-01-01');
+    await ordi.enregistrerOuverture([{ compte: '571', montant: 500, sens: 'debit' }], '2026-01-01'); // plus tard
+    await sync(tel);
+    await sync(ordi);
+    await sync(tel);
+    for (const d of [tel, ordi]) {
+      const an = (await d.ecritures()).filter((e) => e.journal === 'AN');
+      expect(an).toHaveLength(1);
+      expect(an[0].lignes[0].compte).toBe('571');
+    }
+  });
 });
 
 describe("rejoindre une officine", () => {
