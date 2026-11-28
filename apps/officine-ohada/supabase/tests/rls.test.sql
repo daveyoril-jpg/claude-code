@@ -390,6 +390,38 @@ begin
     format('select envoyer_changements(%L, %L::jsonb)', tests.x(),
       '[{"table":"operations","cle":"op-6","maj":"000000000000071-0000-a","donnees":{"date":"2026-05-02"}}]'),
     'periode_cloturee', 'la nouvelle clôture s''applique aux lots suivants');
+
+  -- Une date absente ou mal formée ne contourne pas la clôture : lot refusé en entier.
+  perform tests.erreur_attendue(
+    format('select envoyer_changements(%L, %L::jsonb)', tests.x(),
+      '[{"table":"operations","cle":"op-d1","maj":"000000000000072-0000-a","donnees":{"montant":1}}]'),
+    'changement_invalide', 'opération sans date');
+  perform tests.erreur_attendue(
+    format('select envoyer_changements(%L, %L::jsonb)', tests.x(),
+      '[{"table":"operations","cle":"op-d2","maj":"000000000000072-0000-a","donnees":{"date":"2026-3-05"}}]'),
+    'changement_invalide', 'opération à date non ISO');
+  perform tests.erreur_attendue(
+    format('select envoyer_changements(%L, %L::jsonb)', tests.x(),
+      '[{"table":"operations","cle":"op-d3","maj":"000000000000072-0000-a","donnees":{"date":"2026-02-30"}}]'),
+    'changement_invalide', 'opération à date inexistante');
+  perform tests.erreur_attendue(
+    format('select envoyer_changements(%L, %L::jsonb)', tests.x(),
+      '[{"table":"operations","cle":"op-d4","maj":"000000000000072-0000-a","donnees":{"date":20260505}}]'),
+    'changement_invalide', 'opération à date numérique');
+  perform tests.erreur_attendue(
+    format('select envoyer_changements(%L, %L::jsonb)', tests.x(),
+      '[{"table":"operations","cle":"op-d5","maj":"000000000000072-0000-a","donnees":{"date":"2026-06-01"}},
+        {"table":"ecritures","cle":"ec-d5","maj":"000000000000072-0001-a","donnees":{"operationId":"op-d5"}}]'),
+    'changement_invalide', 'écriture sans date');
+  perform tests.erreur_attendue(
+    format('select envoyer_changements(%L, %L::jsonb)', tests.x(),
+      '[{"table":"meta","cle":"dateCloture","maj":"000000000000072-0000-a","donnees":{"cle":"dateCloture","valeur":"31/05/2026"}}]'),
+    'changement_invalide', 'date de clôture mal formée');
+  perform tests.verifier(
+    not exists (select 1 from enregistrements where cle like '%-d_')
+      and (select donnees->>'valeur' from enregistrements
+            where officine_id = tests.x() and table_nom = 'meta' and cle = 'dateCloture') = '2026-04-30',
+    'rien n''est écrit des lots à date invalide');
   -- La clôture de X ne concerne pas Y.
 end
 $$;

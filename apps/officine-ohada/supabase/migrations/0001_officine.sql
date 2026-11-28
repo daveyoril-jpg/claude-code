@@ -5,6 +5,7 @@
 -- fonctions `security definer` ci-dessous, qui vérifient l'appartenance et le
 -- rôle. Erreurs levées (préfixe du message) : acces_refuse, role_insuffisant,
 -- periode_cloturee, invitation_invalide, changement_invalide.
+-- Dans ces fonctions, les fonctions système sont qualifiées (pg_catalog.).
 -- Les fonctions security definer fixent search_path = public, pg_temp : pg_temp
 -- en dernier, sinon une table temporaire de l'appelant masquerait nos tables.
 
@@ -79,6 +80,24 @@ $$;
 revoke all on function prive.role_appelant(uuid) from public, anon;
 grant execute on function prive.role_appelant(uuid) to authenticated;
 
+-- Vrai si `valeur` est une date de calendrier au format ISO AAAA-MM-JJ.
+-- Les dates sont comparées comme des chaînes : ce format strict le permet.
+create function prive.date_iso_valide(valeur text) returns boolean
+language plpgsql stable
+set search_path = pg_catalog, pg_temp
+as $$
+begin
+  if valeur is null or valeur !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' then
+    return false;
+  end if;
+  return pg_catalog.to_char(valeur::date, 'YYYY-MM-DD') = valeur;
+exception when others then
+  return false; -- 2026-02-30, mois 13…
+end
+$$;
+
+revoke all on function prive.date_iso_valide(text) from public, anon, authenticated;
+
 -- RLS -------------------------------------------------------------------------
 
 alter table public.officines enable row level security;
@@ -147,14 +166,14 @@ begin
   loop
     -- gen_random_uuid() puise dans le générateur cryptographique ; ses octets
     -- 0 à 5 et 10 à 15 sont entièrement aléatoires.
-    octets := uuid_send(gen_random_uuid());
+    octets := pg_catalog.uuid_send(pg_catalog.gen_random_uuid());
     nouveau := '';
     foreach i in array array[0, 1, 2, 3, 4, 5, 10, 11] loop
-      nouveau := nouveau || substr(alphabet, (get_byte(octets, i) & 31) + 1, 1);
+      nouveau := nouveau || pg_catalog.substr(alphabet, (pg_catalog.get_byte(octets, i) & 31) + 1, 1);
     end loop;
     begin
       insert into invitations (code, officine_id, role, expire_le)
-      values (nouveau, creer_invitation.officine, creer_invitation.role, now() + interval '7 days');
+      values (nouveau, creer_invitation.officine, creer_invitation.role, pg_catalog.now() + interval '7 days');
       return nouveau;
     exception when unique_violation then
       -- Collision (très improbable) : on tire un autre code.
@@ -175,9 +194,9 @@ begin
     raise exception 'acces_refuse: utilisateur non connecté';
   end if;
   select * into invitation from invitations i
-   where i.code = upper(btrim(rejoindre_officine.code))
+   where i.code = pg_catalog.upper(pg_catalog.btrim(rejoindre_officine.code))
    for update;
-  if not found or invitation.utilisee or invitation.expire_le <= now() then
+  if not found or invitation.utilisee or invitation.expire_le <= pg_catalog.now() then
     raise exception 'invitation_invalide: code inconnu, déjà utilisé ou expiré';
   end if;
   -- Déjà membre : le rôle actuel est gardé et le code reste disponible.
@@ -215,13 +234,13 @@ begin
   if appelant is null or role_membre is null then
     raise exception 'acces_refuse: pas membre de cette officine';
   end if;
-  if changements is null or jsonb_typeof(changements) <> 'array' then
+  if changements is null or pg_catalog.jsonb_typeof(changements) <> 'array' then
     raise exception 'changement_invalide: un tableau de changements est attendu';
   end if;
 
   -- Un lot à la fois par officine : les seq sont validés dans l'ordre où ils
   -- sont attribués, un client qui lit « seq > curseur » n'en saute aucun.
-  perform pg_advisory_xact_lock(hashtextextended(envoyer_changements.officine::text, 0));
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(envoyer_changements.officine::text, 0));
 
   -- Clôture stockée avant ce lot (meta : donnees = {cle, valeur, maj}).
   select e.donnees->>'valeur' into date_cloture
@@ -229,12 +248,12 @@ begin
    where e.officine_id = envoyer_changements.officine
      and e.table_nom = 'meta' and e.cle = 'dateCloture';
 
-  for changement in select value from jsonb_array_elements(changements) loop
+  for changement in select value from pg_catalog.jsonb_array_elements(changements) loop
     t := changement->>'table';
     k := changement->>'cle';
     m := changement->>'maj';
     d := changement->'donnees';
-    if jsonb_typeof(d) = 'null' then
+    if pg_catalog.jsonb_typeof(d) = 'null' then
       d := null;
     end if;
     if t is null or t not in ('parametres', 'comptes', 'categories', 'operations', 'ecritures', 'meta')
@@ -243,6 +262,15 @@ begin
     end if;
     if role_membre = 'saisie' and t not in ('operations', 'ecritures') then
       raise exception 'role_insuffisant: la saisie ne modifie que les opérations et écritures (%)', t;
+    end if;
+    -- Une date absente ou mal formée contournerait la clôture : lot refusé.
+    if d is not null and t in ('operations', 'ecritures')
+       and not prive.date_iso_valide(d->>'date') then
+      raise exception 'changement_invalide: % % sans date AAAA-MM-JJ valide', t, k;
+    end if;
+    if d is not null and t = 'meta' and k = 'dateCloture'
+       and not prive.date_iso_valide(d->>'valeur') then
+      raise exception 'changement_invalide: dateCloture sans date AAAA-MM-JJ valide';
     end if;
 
     select * into stocke from enregistrements e
@@ -259,7 +287,7 @@ begin
     end if;
 
     insert into enregistrements (officine_id, table_nom, cle, maj, donnees, seq, auteur)
-    values (envoyer_changements.officine, t, k, m, d, nextval('enregistrements_seq'), appelant)
+    values (envoyer_changements.officine, t, k, m, d, pg_catalog.nextval('public.enregistrements_seq'), appelant)
     on conflict (officine_id, table_nom, cle) do update
       set maj = excluded.maj, donnees = excluded.donnees, seq = excluded.seq, auteur = excluded.auteur;
   end loop;
