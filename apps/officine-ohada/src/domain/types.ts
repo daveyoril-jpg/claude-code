@@ -29,3 +29,28 @@ export interface Parametres {
   modesPaiement: ModePaiement[];
   exercice: { debut: string; fin: string };
 }
+
+export interface Operation {
+  id: string;
+  date: string;
+  type: TypeOperation;
+  categorieId: string;
+  libelle: string;
+  montantTTC: Montant;
+  /** Vide pour un achat/dépense/vente à crédit (le tiers est alors obligatoire pour achat/dépense). */
+  repartition: { modeId: string; montant: Montant }[];
+  tiers?: string;
+  source: 'saisie' | 'import';
+  empreinteImport?: string;
+}
+
+export interface LigneEcriture { compte: string; debit: Montant; credit: Montant }
+
+export interface Ecriture {
+  id: string;
+  operationId: string | null;
+  journal: 'AC' | 'VT' | 'CA' | 'BQ' | 'OD' | 'AN';
+  date: string;
+  libelle: string;
+  lignes: LigneEcriture[];
+}
