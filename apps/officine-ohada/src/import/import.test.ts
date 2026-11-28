@@ -11,7 +11,7 @@ function classeur(rows: unknown[][]): ArrayBuffer {
   return XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
 }
 
-const ref = { categories: categoriesParDefaut(), parametres: parametresParDefaut() };
+const ref = { categories: categoriesParDefaut(), parametres: parametresParDefaut(2026) };
 
 describe('import Excel', () => {
   const wb = classeur([
