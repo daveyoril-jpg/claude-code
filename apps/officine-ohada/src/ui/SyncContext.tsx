@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useDepot, useVersion } from './DepotContext';
+import type { RefusEnregistre } from '../data/depot';
 import { configSupabase } from '../sync/config';
 import type { ServeurDistant } from '../sync/serveur';
 import { ErreurReseau } from '../sync/serveur-memoire';
@@ -26,8 +27,14 @@ export interface ValeurSync {
   officineId: string | null;
   /** Message de la dernière erreur de synchronisation (hors réseau). */
   erreur: string | null;
+  /** Modifications refusées par le serveur, pas encore vues (« J'ai compris »). */
+  refus: RefusEnregistre[];
+  effacerRefus(): Promise<void>;
   actualiserSession(): Promise<void>;
-  /** Associe l'appareil à l'officine puis synchronise ; `premierEnvoi` met d'abord tout le contenu local en file. */
+  /**
+   * Associe l'appareil à l'officine puis synchronise ; `premierEnvoi` (création) met d'abord tout le contenu
+   * local en file, sinon (adhésion) les réglages locaux sont remis par défaut et la file vidée.
+   */
   rattacherOfficine(id: string, premierEnvoi: boolean): Promise<void>;
   /** Retire les données de l'officine de l'appareil (refusé si la file n'est pas vide) et repasse en mode local. */
   detacherOfficine(): Promise<void>;
@@ -39,7 +46,7 @@ const sansEffet = async () => {};
 /** Valeur hors SyncProvider : mode local du plan 1. */
 const LOCAL: ValeurSync = {
   etat: 'local', enAttente: 0, role: null, synchroniserMaintenant: sansEffet,
-  enLigne: false, client: null, session: null, officineId: null, erreur: null,
+  enLigne: false, client: null, session: null, officineId: null, erreur: null, refus: [], effacerRefus: sansEffet,
   actualiserSession: sansEffet, rattacherOfficine: sansEffet, detacherOfficine: sansEffet, deconnecter: sansEffet,
 };
 
@@ -93,6 +100,7 @@ export function SyncProvider({ children, intervalleMs = 60000, antiRebondMs = 20
   const [enAttente, setEnAttente] = useState(0);
   const [resultat, setResultat] = useState<Resultat | null>(null);
   const [erreur, setErreur] = useState<string | null>(null);
+  const [refus, setRefus] = useState<RefusEnregistre[]>([]);
 
   const actif = !!serveur && !!session?.utilisateur && !!officineId;
   // Valeurs courantes pour les synchronisations lancées par minuterie ou événement.
@@ -108,14 +116,17 @@ export function SyncProvider({ children, intervalleMs = 60000, antiRebondMs = 20
     return n;
   }, [depot]);
 
+  const lireRefus = useCallback(async () => setRefus(await depot.refusSync()), [depot]);
+
   const unPassage = useCallback(async () => {
     const { actif: estActif, officineId: id } = courant.current;
     if (!estActif || !serveur || !id) return;
     try {
-      const { recus } = await synchroniser(depot, serveur, id);
+      const { recus, refuses } = await synchroniser(depot, serveur, id);
       setResultat('ok');
       setErreur(null);
-      if (recus > 0) rafraichir();
+      if (refuses > 0) await lireRefus();
+      if (recus > 0 || refuses > 0) rafraichir();
     } catch (e) {
       if (e instanceof ErreurReseau) setResultat('hors_ligne');
       else {
@@ -124,7 +135,7 @@ export function SyncProvider({ children, intervalleMs = 60000, antiRebondMs = 20
       }
     }
     await compter();
-  }, [depot, serveur, rafraichir, compter]);
+  }, [depot, serveur, rafraichir, compter, lireRefus]);
 
   /** Jamais deux synchronisations en parallèle : une demande pendant un passage en relance un après. */
   const lancer = useCallback((): Promise<void> => {
@@ -145,9 +156,10 @@ export function SyncProvider({ children, intervalleMs = 60000, antiRebondMs = 20
   useEffect(() => {
     if (!serveur) return;
     let vivant = true;
-    Promise.all([depot.lireMeta<string>(CLE_OFFICINE), depot.lireMeta<Role>(CLE_ROLE)]).then(([id, r]) => {
+    Promise.all([depot.lireMeta<string>(CLE_OFFICINE), depot.lireMeta<Role>(CLE_ROLE), depot.refusSync()]).then(([id, r, liste]) => {
       if (!vivant) return;
       setRoleMemorise(r ?? null);
+      setRefus(liste);
       setOfficineId(id ?? null);
     });
     return () => { vivant = false; };
@@ -213,7 +225,10 @@ export function SyncProvider({ children, intervalleMs = 60000, antiRebondMs = 20
     // La session (et donc le rôle) d'abord : l'appareil n'est rattaché que si elle a pu être lue.
     await lireEtGarderSession();
     await depot.ecrireMeta(CLE_OFFICINE, id);
+    // Créer : tout le contenu local part. Rejoindre : réglages par défaut, ceux de l'officine l'emportent.
+    // Avant tout passage : la synchronisation ne démarre qu'avec setOfficineId ci-dessous.
     if (premierEnvoi) await depot.toutMettreEnFile();
+    else await depot.preparerAdhesion();
     courant.current = { actif: true, officineId: id };
     setOfficineId(id);
     await lancer();
@@ -226,9 +241,15 @@ export function SyncProvider({ children, intervalleMs = 60000, antiRebondMs = 20
     setRoleMemorise(null);
     setResultat(null);
     setErreur(null);
+    setRefus([]);
     setEnAttente(0);
     rafraichir();
   }, [depot, rafraichir]);
+
+  const effacerRefus = useCallback(async () => {
+    await depot.effacerRefus();
+    setRefus([]);
+  }, [depot]);
 
   const deconnecter = useCallback(async () => {
     if (client) await seDeconnecter(client);
@@ -247,9 +268,9 @@ export function SyncProvider({ children, intervalleMs = 60000, antiRebondMs = 20
 
   const valeur = useMemo<ValeurSync>(() => ({
     etat, enAttente, role, synchroniserMaintenant: lancer,
-    enLigne: !!serveur, client, session, officineId: officineId ?? null, erreur,
+    enLigne: !!serveur, client, session, officineId: officineId ?? null, erreur, refus, effacerRefus,
     actualiserSession, rattacherOfficine, detacherOfficine, deconnecter,
-  }), [etat, enAttente, role, lancer, serveur, client, session, officineId, erreur,
+  }), [etat, enAttente, role, lancer, serveur, client, session, officineId, erreur, refus, effacerRefus,
     actualiserSession, rattacherOfficine, detacherOfficine, deconnecter]);
 
   // Le rôle dépend de l'officine mémorisée : on attend sa lecture pour ne rien montrer de réservé.

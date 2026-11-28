@@ -166,6 +166,33 @@ describe('écran Compte', () => {
     expect(rpc[1]).toEqual(['creer_invitation', { officine: 'off-9', role: 'saisie' }]);
   });
 
+  it('rejoindre remet les réglages locaux par défaut : ceux de l\'officine l\'emportent', async () => {
+    const serveur = new ServeurMemoire();
+    const proprietaire = await Depot.ouvrir(nomUnique());
+    await proprietaire.enregistrerParametres({ ...(await proprietaire.parametres()), tauxTVA: 19 });
+    await proprietaire.toutMettreEnFile();
+    await synchroniser(proprietaire, serveur, 'off-2');
+    const nom = nomUnique();
+    const depot = await Depot.ouvrir(nom);
+    await depot.enregistrerParametres({ ...(await depot.parametres()), tauxTVA: 10 }); // plus récent
+    const { client } = clientFactice({
+      rpc: { rejoindre_officine: 'off-2' },
+      tables: { membres: [{ officine_id: 'off-2', role: 'comptable' }], officines: [{ id: 'off-2', nom: 'Pharmacie du Port' }] },
+    });
+    render(
+      <DepotProvider nom={nom}>
+        <SyncProvider serveur={serveur} client={client} session={SANS_OFFICINE}><Compte /></SyncProvider>
+      </DepotProvider>,
+    );
+    const u = userEvent.setup();
+    await u.type(await screen.findByLabelText("Code d'invitation"), 'ABCD2345');
+    await u.click(screen.getByRole('button', { name: 'Rejoindre avec un code' }));
+    expect(await screen.findByText(/Pharmacie du Port/)).toBeTruthy();
+    await waitFor(async () => expect((await depot.parametres()).tauxTVA).toBe(19));
+    expect(await depot.fileSync()).toHaveLength(0);
+    expect((await serveur.lire('off-2', [{ table: 'parametres', cle: 'courant' }]))[0].donnees).toMatchObject({ tauxTVA: 19 });
+  });
+
   it('un code refusé laisse la file d\'envoi intacte', async () => {
     const nom = nomUnique();
     const depot = await Depot.ouvrir(nom);
@@ -267,5 +294,45 @@ describe('appareil rattaché à une officine sans rôle connu en session', () =>
     window.location.hash = '#/parametres';
     await waitFor(() => expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Paramètres'));
     expect(screen.queryByText('Accès réservé au propriétaire et au comptable')).toBeNull();
+  });
+});
+
+describe('modifications refusées par le serveur', () => {
+  it("l'en-tête les signale, l'écran Compte les liste en français et « J'ai compris » les efface", async () => {
+    const OFF = 'off-1';
+    const serveur = new ServeurMemoire();
+    const comptable = await Depot.ouvrir(nomUnique());
+    await comptable.cloturerPeriode('2026-03-31');
+    await synchroniser(comptable, serveur, OFF);
+    const nom = nomUnique();
+    const depot = await Depot.ouvrir(nom);
+    await depot.ecrireMeta('officineId', OFF);
+    await depot.ajouterOperation({
+      date: '2026-03-15', type: 'vente_jour', categorieId: 'vente_parapharmacie', libelle: 'Vente du 15 mars',
+      montantTTC: 20000, repartition: [{ modeId: 'especes', montant: 20000 }], source: 'saisie',
+    });
+    const session: Session = {
+      utilisateur: { id: 'u1', email: 'vendeur@exemple.ga' },
+      officines: [{ id: OFF, nom: 'Pharmacie du Centre', role: 'saisie' }],
+    };
+    window.location.hash = '#/';
+    render(
+      <DepotProvider nom={nom}>
+        <SyncProvider serveur={serveur} client={clientFactice().client} session={session} intervalleMs={600000}>
+          <App />
+        </SyncProvider>
+      </DepotProvider>,
+    );
+    const lien = await screen.findByRole('link', { name: '1 modification refusée' }, { timeout: 3000 });
+    expect(lien.getAttribute('href')).toBe('#/compte');
+    expect(await depot.operations()).toHaveLength(0);
+    const u = userEvent.setup();
+    await u.click(lien);
+    const liste = await screen.findByRole('list', { name: 'Modifications refusées' });
+    expect(within(liste).getByRole('listitem').textContent).toBe('Opération « Vente du 15 mars » : période clôturée');
+    await u.click(screen.getByRole('button', { name: "J'ai compris" }));
+    await waitFor(() => expect(screen.queryByRole('list', { name: 'Modifications refusées' })).toBeNull());
+    expect(screen.queryByRole('link', { name: /refusée/ })).toBeNull();
+    expect(await depot.refusSync()).toEqual([]);
   });
 });

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ServeurMemoire, ErreurReseau } from './serveur-memoire';
 import type { Changement } from './serveur';
+import { MAJ_DEFAUT } from './horloge';
 
 const ch = (cle: string, maj: string, donnees: unknown = { v: maj }): Changement => ({
   table: 'comptes',
@@ -74,7 +75,7 @@ describe('ServeurMemoire', () => {
 
   it('distingue les tables pour une même clé', async () => {
     const s = new ServeurMemoire();
-    await s.envoyer('off', [ch('x', '01'), { ...ch('x', '01'), table: 'operations' }]);
+    await s.envoyer('off', [ch('x', '01'), { ...ch('x', '01'), table: 'categories' }]);
     expect((await s.recevoir('off', null, 100)).changements).toHaveLength(2);
   });
 
@@ -84,6 +85,81 @@ describe('ServeurMemoire', () => {
     await expect(s.envoyer('off', [ch('a', '01')])).rejects.toBeInstanceOf(ErreurReseau);
     await expect(s.recevoir('off', null, 10)).rejects.toThrow('Réseau indisponible');
     s.couper(false);
-    await expect(s.envoyer('off', [ch('a', '01')])).resolves.toBeUndefined();
+    await expect(s.envoyer('off', [ch('a', '01')])).resolves.toEqual([]);
+  });
+});
+
+const M = (n: number) => `${String(n).padStart(15, '0')}-0000-x`;
+const op = (cle: string, date: string, maj = M(10)): Changement => ({ table: 'operations', cle, maj, donnees: { id: cle, date } });
+const ec = (cle: string, operationId: string | null, date: string, maj = M(10)): Changement => ({
+  table: 'ecritures', cle, maj, donnees: { id: cle, operationId, date },
+});
+const cloture = (valeur: string | null, maj: string): Changement => ({
+  table: 'meta', cle: 'dateCloture', maj, donnees: valeur === null ? null : { cle: 'dateCloture', valeur, maj },
+});
+
+describe('ServeurMemoire — refus', () => {
+  it('refuse une opération dans la période clôturée avec son écriture, accepte le reste', async () => {
+    const s = new ServeurMemoire();
+    expect(await s.envoyer('off', [cloture('2026-03-31', M(1))])).toEqual([]);
+    const refus = await s.envoyer('off', [
+      op('o1', '2026-03-15'), ec('e1', 'o1', '2026-03-15'),
+      op('o2', '2026-04-10'), ec('e2', 'o2', '2026-03-01'), // l'écriture entraîne son opération
+      op('o3', '2026-04-05'), ec('e3', 'o3', '2026-04-05'),
+    ]);
+    expect(refus).toEqual([
+      { table: 'operations', cle: 'o1', motif: 'periode_cloturee' },
+      { table: 'ecritures', cle: 'e1', motif: 'periode_cloturee' },
+      { table: 'operations', cle: 'o2', motif: 'periode_cloturee' },
+      { table: 'ecritures', cle: 'e2', motif: 'periode_cloturee' },
+    ]);
+    const cles = (await s.recevoir('off', null, 100)).changements.map((c) => c.cle);
+    expect(cles).toEqual(['dateCloture', 'o3', 'e3']);
+  });
+
+  it("une suppression d'écriture clôturée est refusée avec la suppression de son opération", async () => {
+    const s = new ServeurMemoire();
+    await s.envoyer('off', [op('o1', '2026-04-05'), ec('e1', 'o1', '2026-03-05'), cloture('2026-03-31', M(11))]);
+    const refus = await s.envoyer('off', [
+      { table: 'operations', cle: 'o1', maj: M(20), donnees: null },
+      { table: 'ecritures', cle: 'e1', maj: M(20), donnees: null },
+    ]);
+    expect(refus.map((r) => `${r.cle}:${r.motif}`)).toEqual(['o1:periode_cloturee', 'e1:periode_cloturee']);
+    expect((await s.lire('off', [{ table: 'operations', cle: 'o1' }]))[0].donnees).not.toBeNull();
+  });
+
+  it('la clôture ne recule pas ni ne disparaît ; une date plus tardive à maj plus ancien gagne', async () => {
+    const s = new ServeurMemoire();
+    await s.envoyer('off', [cloture('2026-04-30', M(5))]);
+    expect(await s.envoyer('off', [cloture('2026-03-31', M(6))])).toEqual([
+      { table: 'meta', cle: 'dateCloture', motif: 'changement_invalide' },
+    ]);
+    expect(await s.envoyer('off', [cloture(null, M(7))])).toEqual([
+      { table: 'meta', cle: 'dateCloture', motif: 'changement_invalide' },
+    ]);
+    expect(await s.envoyer('off', [cloture('2026-03-31', M(4))])).toEqual([]); // périmée : ignorée
+    expect(await s.envoyer('off', [cloture('2026-05-31', M(3))])).toEqual([]);
+    const [c] = await s.lire('off', [{ table: 'meta', cle: 'dateCloture' }]);
+    expect(c.maj).toBe(M(5));
+    expect(c.donnees).toEqual({ cle: 'dateCloture', valeur: '2026-05-31', maj: M(5) });
+  });
+
+  it('refuser() force le refus de clés données (avec leur groupe)', async () => {
+    const s = new ServeurMemoire();
+    s.refuser([{ table: 'ecritures', cle: 'e1' }], 'role_insuffisant');
+    const refus = await s.envoyer('off', [op('o1', '2026-04-05'), ec('e1', 'o1', '2026-04-05'), ch('c1', M(1))]);
+    expect(refus).toEqual([
+      { table: 'operations', cle: 'o1', motif: 'role_insuffisant' },
+      { table: 'ecritures', cle: 'e1', motif: 'role_insuffisant' },
+    ]);
+  });
+
+  it('lire renvoie les versions courantes, absente = donnees null et maj par défaut', async () => {
+    const s = new ServeurMemoire();
+    await s.envoyer('off', [ch('a', M(1))]);
+    expect(await s.lire('off', [{ table: 'comptes', cle: 'a' }, { table: 'comptes', cle: 'z' }])).toEqual([
+      { table: 'comptes', cle: 'a', maj: M(1), donnees: { v: M(1) } },
+      { table: 'comptes', cle: 'z', maj: MAJ_DEFAUT, donnees: null },
+    ]);
   });
 });

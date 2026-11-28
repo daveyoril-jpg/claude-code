@@ -7,16 +7,26 @@ import { parametresParDefaut } from '../domain/parametres';
 import { planComptableParDefaut } from '../domain/plan-comptable';
 import type { Categorie, Compte, Ecriture, Operation, Parametres, TypeOperation } from '../domain/types';
 import { Horloge, MAJ_DEFAUT, type EntreeFile, type NomTable } from '../sync/horloge';
-import type { Changement } from '../sync/serveur';
+import type { Changement, Refus } from '../sync/serveur';
 
 const CLE_CLOTURE = 'dateCloture';
 const CLE_INITIALISE = 'initialise';
+const CLE_OFFICINE = 'officineId';
+const CLE_CURSEUR = 'curseurSync';
+/** Refus du serveur pas encore vus par l'utilisateur (liste de RefusEnregistre). */
+const CLE_REFUS = 'refusSync';
 /** Seule clé meta partagée entre appareils ; toutes les autres restent locales. */
 const META_SYNCHRONISEES = new Set([CLE_CLOTURE]);
 /** Rattachement de l'appareil à une officine en ligne. */
-const CLES_OFFICINE = ['officineId', 'roleOfficine', 'curseurSync'];
+const CLES_OFFICINE = [CLE_OFFICINE, 'roleOfficine', CLE_CURSEUR, CLE_REFUS];
 /** Clés propres à cet appareil : jamais reprises d'une sauvegarde, conservées à la restauration. */
 const CLES_APPAREIL = new Set([CLE_APPAREIL, ...CLES_OFFICINE]);
+
+/** Refus du serveur conservé sur l'appareil jusqu'à « J'ai compris ». `date` : horodatage ISO du refus. */
+export interface RefusEnregistre extends Refus {
+  libelle?: string;
+  date: string;
+}
 
 export class Depot {
   private constructor(private readonly db: BaseOfficine, private readonly horloge: Horloge) {}
@@ -43,6 +53,12 @@ export class Depot {
     return new Depot(db, horloge);
   }
 
+  /** Remet paramètres, comptes et catégories aux valeurs par défaut (à appeler dans une transaction). */
+  private static async reinitialiserReglages(db: BaseOfficine): Promise<void> {
+    await Promise.all([db.parametres.clear(), db.comptes.clear(), db.categories.clear()]);
+    await Depot.ecrireValeursParDefaut(db);
+  }
+
   /** Valeurs par défaut : pas mises en file, `maj` minimal pour que toute vraie version l'emporte. */
   private static async ecrireValeursParDefaut(db: BaseOfficine): Promise<void> {
     const maj = MAJ_DEFAUT;
@@ -61,9 +77,22 @@ export class Depot {
       if ((await db.file_sync.count()) > 0) {
         throw new ErreurSaisie('Des modifications ne sont pas encore envoyées. Reconnectez-vous et synchronisez d\'abord.');
       }
-      await Promise.all([db.parametres.clear(), db.comptes.clear(), db.categories.clear(), db.operations.clear(), db.ecritures.clear()]);
-      await Depot.ecrireValeursParDefaut(db);
+      await Promise.all([db.operations.clear(), db.ecritures.clear()]);
+      await Depot.reinitialiserReglages(db);
       await db.meta.bulkDelete([CLE_CLOTURE, ...CLES_OFFICINE]);
+    });
+  }
+
+  /**
+   * Avant de rejoindre une officine (appareil sans opération ni écriture) : réglages remis par défaut
+   * (`maj` « défaut », donc ceux de l'officine l'emportent), clôture locale effacée, file d'envoi vidée.
+   */
+  async preparerAdhesion(): Promise<void> {
+    const { db } = this;
+    await db.transaction('rw', [db.parametres, db.comptes, db.categories, db.meta, db.file_sync], async () => {
+      await Depot.reinitialiserReglages(db);
+      await db.meta.bulkDelete([CLE_CLOTURE, CLE_CURSEUR, CLE_REFUS]);
+      await db.file_sync.clear();
     });
   }
 
@@ -114,7 +143,8 @@ export class Depot {
    * de changements appliqués. Une version locale au `maj` supérieur ou égal l'emporte, y compris une
    * suppression encore en file. Une opération et ses écritures de même `maj`
    * sont appliquées ou ignorées ensemble, selon l'opération locale. Pas de verrou de période :
-   * le serveur l'a déjà appliqué. Seule la clé meta `dateCloture` est acceptée.
+   * le serveur l'a déjà appliqué. Seule la clé meta `dateCloture` est acceptée ; elle ne recule ni ne
+   * disparaît jamais : une date plus tardive l'emporte quel que soit son `maj`.
    */
   async appliquerDistants(changements: Changement[]): Promise<number> {
     const { db } = this;
@@ -133,6 +163,14 @@ export class Depot {
         const local = await majLocal(c);
         return !local || c.maj > local;
       };
+      const clotureAvance = async (c: Changement) => {
+        const valeur = (c.donnees as { valeur?: unknown } | null)?.valeur;
+        if (typeof valeur !== 'string') return false;
+        const local = await db.meta.get(CLE_CLOTURE);
+        if (!local) return true;
+        const actuelle = local.valeur as string;
+        return valeur > actuelle || (valeur === actuelle && c.maj > local.maj);
+      };
       // Décision de chaque opération, prise avant toute écriture : ses écritures la suivent.
       const operations = new Map<string, { maj: string; appliquer: boolean }>();
       for (const c of acceptes) {
@@ -147,7 +185,8 @@ export class Depot {
           const opId = ((c.donnees as Ecriture | null) ?? local)?.operationId;
           const unite = opId ? operations.get(opId) : undefined;
           appliquer = unite && unite.maj === c.maj ? unite.appliquer : await estPlusRecent(c);
-        } else appliquer = await estPlusRecent(c);
+        } else if (c.table === 'meta' && c.cle === CLE_CLOTURE) appliquer = await clotureAvance(c);
+        else appliquer = await estPlusRecent(c);
         if (!appliquer) continue;
         const table = db.table(c.table);
         if (c.donnees === null) await table.delete(c.cle);
@@ -159,10 +198,71 @@ export class Depot {
     return appliques;
   }
 
-  /** Met en file tous les enregistrements synchronisables (premier envoi d'une officine). */
+  /**
+   * Changements refusés par le serveur : les versions du serveur (`versions`, `donnees: null` = absente)
+   * remplacent les locales quel que soit leur `maj`, et les refus sont ajoutés à la liste `refusSync`.
+   * Une écriture refusée avec son opération n'y figure pas à part.
+   */
+  async appliquerRefus(refus: Refus[], versions: Changement[]): Promise<void> {
+    const { db } = this;
+    const forcees = versions.filter((v) => TABLES_DONNEES.includes(v.table)
+      && (v.table !== 'meta' || META_SYNCHRONISEES.has(v.cle)));
+    const serveur = new Map(forcees.map((v) => [`${v.table}\u0000${v.cle}`, v.donnees as Record<string, unknown> | null]));
+    await db.transaction('rw', [...TABLES_DONNEES.map((t) => db.table(t)), db.file_sync], async () => {
+      const operationsRefusees = new Set(refus.filter((r) => r.table === 'operations').map((r) => r.cle));
+      const date = new Date().toISOString();
+      const nouveaux: RefusEnregistre[] = [];
+      for (const r of refus) {
+        // Libellé et opération : la version locale avant remplacement, sinon celle du serveur.
+        const enregistrement = ((TABLES_DONNEES.includes(r.table) ? await db.table(r.table).get(r.cle) : undefined)
+          ?? serveur.get(`${r.table}\u0000${r.cle}`)) as { libelle?: unknown; operationId?: unknown } | null | undefined;
+        const opId = enregistrement?.operationId;
+        if (r.table === 'ecritures' && typeof opId === 'string' && operationsRefusees.has(opId)) continue;
+        const libelle = typeof enregistrement?.libelle === 'string' ? { libelle: enregistrement.libelle } : {};
+        nouveaux.push({ table: r.table, cle: r.cle, motif: r.motif, ...libelle, date });
+      }
+
+      const cles = new Set(forcees.map((v) => `${v.table}\u0000${v.cle}`));
+      for (const v of forcees) {
+        this.horloge.observer(v.maj);
+        const table = db.table(v.table);
+        if (v.donnees === null) {
+          await table.delete(v.cle);
+          if (v.table === 'operations') {
+            const orphelines = await db.ecritures.where('operationId').equals(v.cle).primaryKeys();
+            await db.ecritures.bulkDelete(orphelines.filter((id) => !cles.has(`ecritures\u0000${id}`)));
+          }
+        } else await table.put({ ...(v.donnees as object), [table.schema.primKey.keyPath as string]: v.cle, maj: v.maj });
+      }
+
+      if (nouveaux.length > 0) {
+        const existants = ((await db.meta.get(CLE_REFUS))?.valeur as RefusEnregistre[] | undefined) ?? [];
+        await db.meta.put({ cle: CLE_REFUS, valeur: [...existants, ...nouveaux], maj: this.horloge.suivant() });
+      }
+    });
+  }
+
+  async refusSync(): Promise<RefusEnregistre[]> {
+    return (await this.lireMeta<RefusEnregistre[]>(CLE_REFUS)) ?? [];
+  }
+
+  async effacerRefus(): Promise<void> {
+    await this.db.meta.delete(CLE_REFUS);
+  }
+
+  /**
+   * Met en file tous les enregistrements synchronisables (premier envoi d'une officine). Une ligne encore
+   * au `maj` « défaut » en reçoit un vrai : les réglages du propriétaire l'emportent sur ceux, par défaut,
+   * des appareils qui rejoignent l'officine.
+   */
   async toutMettreEnFile(): Promise<void> {
     const { db } = this;
     await db.transaction('rw', [db.parametres, db.comptes, db.categories, db.operations, db.ecritures, db.meta, db.file_sync], async () => {
+      for (const t of ['parametres', 'comptes', 'categories', 'operations', 'ecritures'] as const) {
+        await db.table(t).toCollection().modify((l: { maj: string }) => {
+          if (l.maj === MAJ_DEFAUT) l.maj = this.horloge.suivant();
+        });
+      }
       const entrees: EntreeFile[] = [
         ...(await db.parametres.toArray()).map((l) => ({ table: 'parametres' as const, cle: l.id, maj: l.maj })),
         ...(await db.comptes.toArray()).map((l) => ({ table: 'comptes' as const, cle: l.numero, maj: l.maj })),

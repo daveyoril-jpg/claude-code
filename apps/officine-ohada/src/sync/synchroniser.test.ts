@@ -3,9 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Depot } from '../data/depot';
 import { ErreurSaisie } from '../domain/ecritures';
 import type { Operation } from '../domain/types';
-import type { Changement, ServeurDistant } from './serveur';
+import type { Changement, CleEnregistrement, Refus, ServeurDistant } from './serveur';
 import { ErreurReseau, ServeurMemoire } from './serveur-memoire';
 import { synchroniser } from './synchroniser';
+import { MAJ_DEFAUT } from './horloge';
 
 const vente: Omit<Operation, 'id'> = {
   date: '2026-03-05',
@@ -19,7 +20,7 @@ const vente: Omit<Operation, 'id'> = {
 
 const nouveau = () => 's-' + crypto.randomUUID();
 
-/** Serveur qui enregistre les lots envoyés et peut paginer petit ou échouer au n-ième `recevoir`. */
+/** Serveur qui enregistre les lots envoyés et peut paginer petit ou échouer au n-ième `recevoir` ou à `lire`. */
 class ServeurEspion implements ServeurDistant {
   lots: Changement[][] = [];
   appelsRecevoir = 0;
@@ -28,11 +29,12 @@ class ServeurEspion implements ServeurDistant {
     private readonly options: {
       limite?: number;
       echecRecevoir?: number;
+      echecLire?: boolean;
       pendantEnvoi?: () => Promise<void>;
       pendantRecevoir?: () => Promise<void>;
     } = {},
   ) {}
-  async envoyer(officineId: string, changements: Changement[]): Promise<void> {
+  async envoyer(officineId: string, changements: Changement[]): Promise<Refus[]> {
     this.lots.push(changements);
     const action = this.options.pendantEnvoi;
     this.options.pendantEnvoi = undefined;
@@ -46,6 +48,10 @@ class ServeurEspion implements ServeurDistant {
     this.options.pendantRecevoir = undefined;
     if (action) await action();
     return this.interne.recevoir(officineId, curseur, this.options.limite ?? limite);
+  }
+  async lire(officineId: string, cles: CleEnregistrement[]) {
+    if (this.options.echecLire) throw new ErreurReseau();
+    return this.interne.lire(officineId, cles);
   }
 }
 
@@ -71,14 +77,14 @@ afterEach(() => {
 describe('synchroniser', () => {
   it("envoie une vente du téléphone, l'ordinateur la reçoit avec son écriture", async () => {
     const op = await tel.ajouterOperation(vente);
-    expect(await sync(tel)).toEqual({ envoyes: 2, recus: 0 }); // ses propres versions reviennent, ignorées
+    expect(await sync(tel)).toEqual({ envoyes: 2, recus: 0, refuses: 0 }); // ses propres versions reviennent, ignorées
     expect(await tel.fileSync()).toHaveLength(0);
-    expect(await sync(ordi)).toEqual({ envoyes: 0, recus: 2 });
+    expect(await sync(ordi)).toEqual({ envoyes: 0, recus: 2, refuses: 0 });
     const [recue] = await ordi.operations();
     expect(recue).toEqual(op);
     expect(await ordi.ecritures()).toEqual(await tel.ecritures());
     expect(await ordi.fileSync()).toHaveLength(0); // une version reçue n'est pas renvoyée
-    expect(await sync(ordi)).toEqual({ envoyes: 0, recus: 0 });
+    expect(await sync(ordi)).toEqual({ envoyes: 0, recus: 0, refuses: 0 });
   });
 
   it('Review Focus 1 : modifications concurrentes, la plus récente gagne, une seule écriture', async () => {
@@ -179,7 +185,7 @@ describe('synchroniser', () => {
     expect(await ordi.lireMeta('curseurSync')).toBe(2);
     expect((await ordi.operations()).length + (await ordi.ecritures()).length).toBe(2);
     const reprise = new ServeurEspion(serveur, { limite: 2 });
-    expect(await synchroniser(ordi, reprise, 'off1')).toEqual({ envoyes: 0, recus: 4 });
+    expect(await synchroniser(ordi, reprise, 'off1')).toEqual({ envoyes: 0, recus: 4, refuses: 0 });
     expect((await synchroniser(ordi, new ServeurEspion(serveur), 'off1')).recus).toBe(0);
     expect(await ordi.operations()).toHaveLength(3);
     expect(await ordi.ecritures()).toHaveLength(3);
@@ -279,6 +285,119 @@ describe('synchroniser', () => {
   });
 });
 
+describe('refus du serveur', () => {
+  it("vente du 15/03 saisie hors ligne, clôture au 31/03 entre-temps : retirée, refus listé, le reste passe", async () => {
+    // tel = employé (hors ligne), ordi = comptable
+    const mars = await tel.ajouterOperation({ ...vente, date: '2026-03-15', libelle: 'Vente du 15/03' });
+    const avril = await tel.ajouterOperation({ ...vente, date: '2026-04-05', libelle: 'Vente du 05/04' });
+    await ordi.cloturerPeriode('2026-03-31');
+    await sync(ordi);
+
+    expect(await sync(tel)).toEqual({ envoyes: 2, recus: 1, refuses: 2 });
+    expect((await tel.operations()).map((o) => o.id)).toEqual([avril.id]);
+    expect((await tel.ecritures()).map((e) => e.operationId)).toEqual([avril.id]);
+    expect(await tel.dateCloture()).toBe('2026-03-31');
+    expect(await tel.fileSync()).toHaveLength(0);
+    expect(await tel.refusSync()).toEqual([
+      { table: 'operations', cle: mars.id, motif: 'periode_cloturee', libelle: 'Vente du 15/03', date: expect.any(String) },
+    ]);
+
+    await sync(ordi);
+    expect((await ordi.operations()).map((o) => o.id)).toEqual([avril.id]);
+    // Les synchronisations suivantes fonctionnent ; le refus reste listé jusqu'à « J'ai compris ».
+    await tel.ajouterOperation({ ...vente, date: '2026-04-06' });
+    expect(await sync(tel)).toEqual({ envoyes: 2, recus: 0, refuses: 0 });
+    expect(await tel.refusSync()).toHaveLength(1);
+    await tel.effacerRefus();
+    expect(await tel.refusSync()).toEqual([]);
+  });
+
+  it("une modification refusée est remplacée par la version du serveur, opération et écriture ensemble", async () => {
+    const op = await tel.ajouterOperation({ ...vente, date: '2026-04-05' });
+    await sync(tel);
+    const [ecServeur] = await tel.ecritures();
+    await tel.modifierOperation({ ...op, libelle: 'Refusée', montantTTC: 1000, repartition: [{ modeId: 'especes', montant: 1000 }] });
+    serveur.refuser([{ table: 'operations', cle: op.id }], 'role_insuffisant');
+    expect((await sync(tel)).refuses).toBe(2);
+    expect((await tel.operations())[0]).toEqual(op);
+    expect(await tel.ecritures()).toEqual([ecServeur]);
+    expect((await tel.refusSync()).map((r) => r.motif)).toEqual(['role_insuffisant']);
+  });
+
+  it("si la lecture des versions du serveur échoue, la file reste et la reprise termine", async () => {
+    await ordi.cloturerPeriode('2026-03-31');
+    await sync(ordi);
+    await tel.ajouterOperation({ ...vente, date: '2026-03-15' });
+    await expect(synchroniser(tel, new ServeurEspion(serveur, { echecLire: true }), 'off1')).rejects.toBeInstanceOf(ErreurReseau);
+    expect(await tel.fileSync()).toHaveLength(2);
+    expect(await tel.operations()).toHaveLength(1);
+    expect((await sync(tel)).refuses).toBe(2);
+    expect(await tel.operations()).toHaveLength(0);
+    expect(await tel.refusSync()).toHaveLength(1);
+  });
+
+  it("deux clôtures hors ligne (31/03 et 30/04) : les deux appareils finissent au 30/04, quel que soit l'ordre", async () => {
+    for (const tardiveEnDernier of [true, false]) {
+      for (const tardiveSyncPremier of [true, false]) {
+        serveur = new ServeurMemoire();
+        const a = await Depot.ouvrir(nouveau());
+        const b = await Depot.ouvrir(nouveau());
+        // L'appareil qui clôture en dernier a le plus grand maj.
+        const [premier, second] = tardiveEnDernier ? [a, b] : [b, a];
+        await premier.cloturerPeriode(tardiveEnDernier ? '2026-03-31' : '2026-04-30');
+        await second.cloturerPeriode(tardiveEnDernier ? '2026-04-30' : '2026-03-31');
+        const tardive = tardiveEnDernier ? second : premier;
+        const autre = tardive === a ? b : a;
+        const ordre = tardiveSyncPremier ? [tardive, autre] : [autre, tardive];
+        for (const d of [...ordre, ...ordre]) await sync(d);
+        for (const d of [a, b]) {
+          expect(await d.dateCloture()).toBe('2026-04-30');
+          expect(await d.fileSync()).toHaveLength(0);
+        }
+        const [stocke] = await serveur.lire('off1', [{ table: 'meta', cle: 'dateCloture' }]);
+        expect((stocke.donnees as { valeur: string }).valeur).toBe('2026-04-30');
+      }
+    }
+  });
+});
+
+describe("rejoindre une officine", () => {
+  it("l'appareil qui rejoint prend les réglages du propriétaire, même modifiés localement plus tard", async () => {
+    await tel.enregistrerParametres({ ...(await tel.parametres()), tauxTVA: 19 });
+    await tel.toutMettreEnFile();
+    await sync(tel);
+    await ordi.enregistrerParametres({ ...(await ordi.parametres()), tauxTVA: 10 });
+    await ordi.enregistrerCompte({ numero: '6011', libelle: 'Compte local', classe: 6 });
+    await ordi.cloturerPeriode('2026-01-31');
+    await ordi.preparerAdhesion();
+    expect(await ordi.fileSync()).toHaveLength(0);
+    expect(await ordi.dateCloture()).toBeNull();
+    await sync(ordi);
+    expect((await ordi.parametres()).tauxTVA).toBe(19);
+    expect((await ordi.comptes()).some((c) => c.numero === '6011')).toBe(false);
+    expect(await sync(ordi)).toEqual({ envoyes: 0, recus: 0, refuses: 0 });
+    expect((await serveur.lire('off1', [{ table: 'parametres', cle: 'courant' }]))[0].donnees).toMatchObject({ tauxTVA: 19 });
+  });
+
+  it("les réglages par défaut jamais modifiés du propriétaire l'emportent sur ceux de l'appareil qui rejoint", async () => {
+    // Propriétaire installé une autre année : son exercice par défaut diffère, toujours au maj « défaut ».
+    const tout = await tel.exporterTout();
+    const proprietaire = await Depot.ouvrir(nouveau());
+    await proprietaire.importerTout({
+      ...tout,
+      parametres: tout.parametres.map((p) => ({ ...p, exercice: { debut: '2025-01-01', fin: '2025-12-31' }, maj: MAJ_DEFAUT })),
+    });
+    await proprietaire.toutMettreEnFile();
+    expect((await proprietaire.parametres()).maj).not.toBe(MAJ_DEFAUT);
+    expect((await proprietaire.comptes()).some((c) => c.maj === MAJ_DEFAUT)).toBe(false);
+    await sync(proprietaire);
+    await ordi.preparerAdhesion();
+    await sync(ordi);
+    expect((await ordi.parametres()).exercice.debut).toBe('2025-01-01');
+    expect((await ordi.parametres()).maj).toBe((await proprietaire.parametres()).maj);
+  });
+});
+
 describe('Depot.appliquerDistants', () => {
   it("écrit sans mettre en file, ignore une version locale plus récente même en attente d'envoi", async () => {
     const op = await tel.ajouterOperation(vente);
@@ -308,6 +427,22 @@ describe('Depot.appliquerDistants', () => {
     await tel.appliquerDistants([{ table: 'operations', cle: op.id, maj: futur, donnees: { ...op, maj: futur } }]);
     await tel.modifierOperation({ ...op, libelle: 'Après' });
     expect((await tel.operations())[0].maj > futur).toBe(true);
+  });
+
+  it("ne fait jamais reculer ni disparaître la clôture locale", async () => {
+    await tel.cloturerPeriode('2026-04-30');
+    const futur = '900000000000000-0000-x';
+    await tel.appliquerDistants([
+      { table: 'meta', cle: 'dateCloture', maj: futur, donnees: { cle: 'dateCloture', valeur: '2026-03-31', maj: futur } },
+    ]);
+    expect(await tel.dateCloture()).toBe('2026-04-30');
+    await tel.appliquerDistants([{ table: 'meta', cle: 'dateCloture', maj: futur, donnees: null }]);
+    expect(await tel.dateCloture()).toBe('2026-04-30');
+    const ancien = '000000000000001-0000-x';
+    await tel.appliquerDistants([
+      { table: 'meta', cle: 'dateCloture', maj: ancien, donnees: { cle: 'dateCloture', valeur: '2026-05-31', maj: ancien } },
+    ]);
+    expect(await tel.dateCloture()).toBe('2026-05-31');
   });
 
   it("ignore le verrou de période (déjà appliqué par le serveur)", async () => {

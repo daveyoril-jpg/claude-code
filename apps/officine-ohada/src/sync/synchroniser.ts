@@ -10,19 +10,28 @@ type EnAttente = { changement: Changement; ns: number[] };
 /**
  * Synchronise dans les deux sens : envoie la file locale, puis tire les versions distantes
  * depuis le dernier curseur jusqu'à un lot vide. Une erreur réseau est propagée ; seuls les lots
- * acceptés sont retirés de la file et le curseur n'avance qu'après application d'un lot.
+ * traités sont retirés de la file et le curseur n'avance qu'après application d'un lot.
+ * Un changement refusé par le serveur est remplacé par la version du serveur et noté dans les refus
+ * de l'appareil ; la synchronisation continue.
  */
 export async function synchroniser(
   depot: Depot,
   serveur: ServeurDistant,
   officineId: string,
-): Promise<{ envoyes: number; recus: number }> {
+): Promise<{ envoyes: number; recus: number; refuses: number }> {
   // `recus` = changements réellement appliqués (ni nos propres versions renvoyées, ni les versions perdantes).
   let envoyes = 0;
+  let refuses = 0;
   for (const lot of lotsEnvoi(await depot.changementsEnFile())) {
-    await serveur.envoyer(officineId, lot.map((e) => e.changement));
+    const refus = await serveur.envoyer(officineId, lot.map((e) => e.changement));
+    if (refus.length > 0) {
+      // Lues avant de vider la file : une coupure ici laisse le lot en file, renvoyé sans dommage.
+      const versions = await serveur.lire(officineId, refus.map(({ table, cle }) => ({ table, cle })));
+      await depot.appliquerRefus(refus, versions);
+    }
     await depot.retirerDeFile(lot.flatMap((e) => e.ns));
-    envoyes += lot.length;
+    envoyes += lot.length - refus.length;
+    refuses += refus.length;
   }
 
   let recus = 0;
@@ -34,7 +43,7 @@ export async function synchroniser(
     curseur = r.curseur;
     await depot.ecrireMeta(CLE_CURSEUR, curseur);
   }
-  return { envoyes, recus };
+  return { envoyes, recus, refuses };
 }
 
 /**

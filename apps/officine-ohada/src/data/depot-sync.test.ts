@@ -226,7 +226,7 @@ describe('Depot — détacher l\'appareil de l\'officine', () => {
     await d.ajouterOperation(vente);
     await d.enregistrerParametres({ ...(await d.parametres()), tauxTVA: 10 });
     await d.cloturerPeriode('2026-01-31');
-    for (const [cle, valeur] of [['officineId', 'off-1'], ['roleOfficine', 'saisie'], ['curseurSync', 12]] as const) {
+    for (const [cle, valeur] of [['officineId', 'off-1'], ['roleOfficine', 'saisie'], ['curseurSync', 12], ['refusSync', []]] as const) {
       await d.ecrireMeta(cle, valeur);
     }
     await d.retirerDeFile((await d.fileSync()).map((e) => e.n!));
@@ -237,7 +237,7 @@ describe('Depot — détacher l\'appareil de l\'officine', () => {
     expect((await d.comptes()).length).toBeGreaterThan(0);
     expect((await d.categories()).length).toBeGreaterThan(0);
     expect(await d.dateCloture()).toBeNull();
-    for (const cle of ['officineId', 'roleOfficine', 'curseurSync']) expect(await d.lireMeta(cle)).toBeUndefined();
+    for (const cle of ['officineId', 'roleOfficine', 'curseurSync', 'refusSync']) expect(await d.lireMeta(cle)).toBeUndefined();
     expect(await d.appareilId()).toBe(appareil);
     expect(await d.fileSync()).toHaveLength(0);
     const rouvert = await Depot.ouvrir(nom);

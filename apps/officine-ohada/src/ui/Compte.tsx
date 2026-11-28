@@ -1,9 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useDepot } from './DepotContext';
 import { useSync } from './SyncContext';
-import { EtatSync } from './EtatSync';
+import { EtatSync, texteRefus } from './EtatSync';
 import { ErreurSaisie } from '../domain/ecritures';
 import { ErreurReseau } from '../sync/serveur-memoire';
+import type { NomTable } from '../sync/horloge';
+import type { MotifRefus } from '../sync/serveur';
 import {
   creerCompte, creerInvitation, creerOfficine, listerMembres, rejoindreOfficine, seConnecter, type Role,
 } from '../sync/session';
@@ -12,6 +14,21 @@ const LIBELLES_ROLES: Record<Role, string> = {
   proprietaire: 'Propriétaire',
   comptable: 'Comptable',
   saisie: 'Saisie',
+};
+
+const LIBELLES_TABLES: Record<NomTable, string> = {
+  operations: 'Opération',
+  ecritures: 'Écriture',
+  parametres: 'Paramètres',
+  comptes: 'Compte',
+  categories: 'Catégorie',
+  meta: 'Clôture',
+};
+
+const LIBELLES_MOTIFS: Record<MotifRefus, string> = {
+  periode_cloturee: 'période clôturée',
+  role_insuffisant: 'rôle insuffisant',
+  changement_invalide: 'données invalides',
 };
 
 const REFUS_REJOINDRE = 'Cet appareil contient déjà des données. Rejoignez l\'officine depuis un appareil vide ou après une sauvegarde.';
@@ -53,6 +70,7 @@ export function Compte() {
   if (!sync.session?.utilisateur) {
     return (
       <div className="parametres">
+        <RefusSync />
         <Connexion />
         {sync.officineId && <Detacher />}
       </div>
@@ -137,10 +155,6 @@ function ChoixOfficine() {
   const verifierVide = async () => {
     if (!(await depot.estVide())) throw new ErreurSaisie(REFUS_REJOINDRE);
   };
-  /** Réglages modifiés localement : ils ne partent pas vers l'officine rejointe. */
-  const viderFile = async () => {
-    await depot.retirerDeFile((await depot.fileSync()).map((e) => e.n!));
-  };
 
   const creer = (e: FormEvent) => {
     e.preventDefault();
@@ -157,13 +171,11 @@ function ChoixOfficine() {
     adhesion.executer(async () => {
       await verifierVide();
       const id = await rejoindreOfficine(client, code.trim().toUpperCase());
-      await viderFile();
       await rattacherOfficine(id, false);
     });
   };
   const utiliser = (id: string) => adhesion.executer(async () => {
     await verifierVide();
-    await viderFile();
     await rattacherOfficine(id, false);
   });
 
@@ -217,6 +229,7 @@ function MonOfficine() {
   const officine = session?.officines.find((o) => o.id === officineId);
   return (
     <div className="parametres">
+      <RefusSync />
       <EnTeteSession />
       <section className="carte formulaire">
         <h2>Officine</h2>
@@ -232,6 +245,30 @@ function MonOfficine() {
       {role === 'proprietaire' && officineId && <Membres officineId={officineId} />}
       <Detacher />
     </div>
+  );
+}
+
+/** Modifications refusées par le serveur : déjà remplacées sur l'appareil par la version de l'officine. */
+function RefusSync() {
+  const { refus, effacerRefus } = useSync();
+  const { occupe, erreur, executer } = useAction();
+  if (refus.length === 0) return null;
+  return (
+    <section className="carte formulaire">
+      <h2>{texteRefus(refus.length)}</h2>
+      <p className="aide">Le serveur les a refusées : cet appareil a repris la version de l'officine.</p>
+      <ul className="liste-simple" aria-label="Modifications refusées">
+        {refus.map((r, i) => (
+          <li key={`${r.table}-${r.cle}-${i}`}>
+            {LIBELLES_TABLES[r.table] ?? r.table}{r.libelle ? ` « ${r.libelle} »` : ''} : {LIBELLES_MOTIFS[r.motif] ?? r.motif}
+          </li>
+        ))}
+      </ul>
+      {erreur && <p className="erreur" role="alert">{erreur}</p>}
+      <div className="actions">
+        <button className="bouton" type="button" disabled={occupe} onClick={() => executer(effacerRefus)}>J'ai compris</button>
+      </div>
+    </section>
   );
 }
 

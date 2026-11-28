@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ErreurSaisie } from '../domain/ecritures';
 import { configSupabase } from './config';
 import { ErreurReseau } from './serveur-memoire';
+import { MAJ_DEFAUT } from './horloge';
 import { ServeurSupabase, type ClientSupabase } from './serveur-supabase';
 import {
   creerCompte,
@@ -81,6 +82,36 @@ describe('ServeurSupabase', () => {
     const { client, appels } = clientFactice();
     await new ServeurSupabase(client).envoyer('o1', [ch]);
     expect(appels.rpc).toEqual([['envoyer_changements', { officine: 'o1', changements: [ch] }]]);
+  });
+
+  it('envoyer renvoie les refus du serveur', async () => {
+    const refus = [{ table: 'operations', cle: 'a', motif: 'periode_cloturee' }];
+    const { client } = clientFactice({ rpc: { data: refus, error: null } });
+    expect(await new ServeurSupabase(client).envoyer('o1', [ch])).toEqual(refus);
+    const vide = clientFactice({ rpc: { data: null, error: null } });
+    expect(await new ServeurSupabase(vide.client).envoyer('o1', [ch])).toEqual([]);
+  });
+
+  it('lire renvoie la version stockée de chaque clé demandée, absente = suppression par défaut', async () => {
+    const { client, appels } = clientFactice({
+      tables: {
+        enregistrements: {
+          data: [
+            { table_nom: 'operations', cle: 'a', maj: '5', donnees: { x: 1 } },
+            { table_nom: 'ecritures', cle: 'a', maj: '6', donnees: { y: 2 } }, // même clé, autre table
+          ],
+          error: null,
+        },
+      },
+    });
+    const r = await new ServeurSupabase(client).lire('o1', [{ table: 'operations', cle: 'a' }, { table: 'operations', cle: 'b' }]);
+    expect(r).toEqual([
+      { table: 'operations', cle: 'a', maj: '5', donnees: { x: 1 } },
+      { table: 'operations', cle: 'b', maj: MAJ_DEFAUT, donnees: null },
+    ]);
+    const ops = appels.requetes[0].ops;
+    expect(ops).toContainEqual(['eq', 'officine_id', 'o1']);
+    expect(ops).toContainEqual(['in', 'cle', ['a', 'b']]);
   });
 
   it('recevoir mappe les lignes et renvoie le dernier seq', async () => {

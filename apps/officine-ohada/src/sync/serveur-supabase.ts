@@ -1,8 +1,8 @@
 import { createClient } from '@supabase/supabase-js';
 import { ErreurSaisie } from '../domain/ecritures';
 import type { ConfigSupabase } from './config';
-import type { NomTable } from './horloge';
-import type { Changement, ServeurDistant } from './serveur';
+import { MAJ_DEFAUT, type NomTable } from './horloge';
+import type { Changement, CleEnregistrement, Refus, ServeurDistant } from './serveur';
 import { ErreurReseau } from './serveur-memoire';
 
 export interface ErreurClient {
@@ -87,13 +87,37 @@ export async function appeler<T extends { error: ErreurClient | null }>(
   return reponse;
 }
 
+const LOT_LECTURE = 100;
+
 export class ServeurSupabase implements ServeurDistant {
   constructor(private readonly client: ClientSupabase) {}
 
-  async envoyer(officineId: string, changements: Changement[]): Promise<void> {
-    await appeler(() =>
+  async envoyer(officineId: string, changements: Changement[]): Promise<Refus[]> {
+    const { data } = await appeler(() =>
       this.client.rpc('envoyer_changements', { officine: officineId, changements }),
     );
+    return Array.isArray(data) ? (data as Refus[]) : [];
+  }
+
+  async lire(officineId: string, cles: CleEnregistrement[]): Promise<Changement[]> {
+    const stockes = new Map<string, Changement>();
+    const distinctes = [...new Set(cles.map((c) => c.cle))];
+    // Par paquets : la liste de clés passe dans l'URL de la requête.
+    for (let i = 0; i < distinctes.length; i += LOT_LECTURE) {
+      const { data } = await appeler(() =>
+        this.client
+          .from('enregistrements')
+          .select('table_nom, cle, maj, donnees')
+          .eq('officine_id', officineId)
+          .in('cle', distinctes.slice(i, i + LOT_LECTURE)),
+      );
+      for (const l of data ?? []) {
+        stockes.set(`${l.table_nom}\u0000${l.cle}`, {
+          table: l.table_nom as NomTable, cle: l.cle as string, maj: l.maj as string, donnees: l.donnees ?? null,
+        });
+      }
+    }
+    return cles.map(({ table, cle }) => stockes.get(`${table}\u0000${cle}`) ?? { table, cle, maj: MAJ_DEFAUT, donnees: null });
   }
 
   async recevoir(
