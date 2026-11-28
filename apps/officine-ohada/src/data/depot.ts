@@ -2,7 +2,7 @@ import { BaseOfficine } from './db';
 import { ErreurSaisie, genererEcriture } from '../domain/ecritures';
 import { categoriesParDefaut } from '../domain/categories';
 import { ecritureOuverture, type SoldeOuverture } from '../domain/ouverture';
-import type { Montant } from '../domain/montant';
+import { formaterDate, lireDate, type Montant } from '../domain/montant';
 import { parametresParDefaut } from '../domain/parametres';
 import { planComptableParDefaut } from '../domain/plan-comptable';
 import type { Categorie, Compte, Ecriture, Operation, Parametres, TypeOperation } from '../domain/types';
@@ -45,13 +45,22 @@ export class Depot {
   }
 
   async cloturerPeriode(jusquAu: string): Promise<void> {
-    await this.db.meta.put({ cle: CLE_CLOTURE, valeur: jusquAu });
+    if (lireDate(jusquAu) !== jusquAu) {
+      throw new ErreurSaisie('Date de clôture invalide : utilisez une date réelle au format AAAA-MM-JJ.');
+    }
+    await this.db.transaction('rw', this.db.meta, async () => {
+      const actuelle = await this.dateCloture();
+      if (actuelle && jusquAu < actuelle) {
+        throw new ErreurSaisie(`Une période clôturée ne peut pas être rouverte (clôture actuelle : ${formaterDate(actuelle)}).`);
+      }
+      await this.db.meta.put({ cle: CLE_CLOTURE, valeur: jusquAu });
+    });
   }
 
   private async verifierPeriode(...dates: string[]): Promise<void> {
     const cloture = await this.dateCloture();
     if (cloture && dates.some((d) => d <= cloture)) {
-      throw new ErreurSaisie(`Opération impossible : période clôturée jusqu'au ${cloture}.`);
+      throw new ErreurSaisie(`Opération impossible : période clôturée jusqu'au ${formaterDate(cloture)}.`);
     }
   }
 

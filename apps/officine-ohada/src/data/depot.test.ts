@@ -53,6 +53,20 @@ describe('Depot', () => {
     await d.ajouterOperation({ ...venteDuJour, date: '2026-04-01' });
   });
 
+  it('valide la date de clôture et interdit de rouvrir une période', async () => {
+    const nom = nouveau();
+    const d = await Depot.ouvrir(nom);
+    await d.cloturerPeriode('2026-03-31');
+    await expect(d.cloturerPeriode('2026-02-28')).rejects.toThrow(ErreurSaisie);
+    expect(await d.dateCloture()).toBe('2026-03-31');
+    await expect(d.cloturerPeriode('31/03/2026')).rejects.toThrow(ErreurSaisie);
+    await expect(d.cloturerPeriode('')).rejects.toThrow(ErreurSaisie);
+    await expect(d.cloturerPeriode('2026-02-30')).rejects.toThrow(ErreurSaisie);
+    expect(await d.dateCloture()).toBe('2026-03-31');
+    await d.cloturerPeriode('2026-06-30');
+    expect(await (await Depot.ouvrir(nom)).dateCloture()).toBe('2026-06-30');
+  });
+
   it("n'écrit rien pour une saisie invalide", async () => {
     const d = await Depot.ouvrir(nouveau());
     await d.cloturerPeriode('2026-03-31');
