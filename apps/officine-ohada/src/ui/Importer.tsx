@@ -59,8 +59,10 @@ export function Importer() {
     const a = document.createElement('a');
     a.href = url;
     a.download = 'modele-officine.xlsx';
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(url);
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
   }
 
   async function choisirFichier(fichier: File | undefined) {
@@ -93,35 +95,23 @@ export function Importer() {
     setEnCours(true);
     const erreurs: { ligne: number; message: string }[] = [];
     let importees = 0;
-    await depot.ecrireMeta(cleEntetes, corr);
-    for (const [i, op] of apercu.valides.entries()) {
-      try {
-        await depot.ajouterOperation(op);
-        importees++;
-      } catch (e) {
-        // Le numéro de ligne n'est pas porté par l'opération : on le retrouve par rang parmi les valides.
-        erreurs.push({ ligne: ligneDeValide(i), message: e instanceof Error ? e.message : String(e) });
+    try {
+      await depot.ecrireMeta(cleEntetes, corr);
+      for (const [i, op] of apercu.valides.entries()) {
+        try {
+          await depot.ajouterOperation(op);
+          importees++;
+        } catch (e) {
+          erreurs.push({ ligne: apercu.lignesValides[i], message: e instanceof Error ? e.message : String(e) });
+        }
       }
+      setErreursEcriture(erreurs);
+      setMessage(`${importees} opérations importées`);
+      setVersionRef((v) => v + 1);
+      rafraichir();
+    } finally {
+      setEnCours(false);
     }
-    setErreursEcriture(erreurs);
-    setMessage(`${importees} opérations importées`);
-    setEnCours(false);
-    setVersionRef((v) => v + 1);
-    rafraichir();
-  }
-
-  /** Numéro de ligne (en-tête = ligne 1) de la i-ème opération valide. */
-  function ligneDeValide(i: number): number {
-    if (!feuille || !ref) return i + 2;
-    const exclues = new Set([...apercu!.erreurs.map((e) => e.ligne), ...apercu!.doublons]);
-    let rang = -1;
-    for (let k = 0; k < feuille.lignes.length; k++) {
-      const ligne = k + 2;
-      if (feuille.lignes[k].every((v) => v === null || v === undefined || String(v).trim() === '')) continue;
-      if (exclues.has(ligne)) continue;
-      if (++rang === i) return ligne;
-    }
-    return i + 2;
   }
 
   const n = apercu?.valides.length ?? 0;

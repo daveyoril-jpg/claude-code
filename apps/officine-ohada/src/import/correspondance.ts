@@ -8,6 +8,8 @@ export type Correspondance = Partial<Record<ChampImport, number>>;
 
 export interface ResultatImport {
   valides: Omit<Operation, 'id'>[];
+  /** Numéro de ligne Excel (en-tête = ligne 1) de chaque entrée de `valides`, dans le même ordre. */
+  lignesValides: number[];
   erreurs: { ligne: number; message: string }[];
   doublons: number[];
 }
@@ -85,7 +87,7 @@ export function convertirLignes(
   corr: Correspondance,
   ref: { categories: Categorie[]; parametres: Parametres; dejaImportees: Set<string> },
 ): ResultatImport {
-  const res: ResultatImport = { valides: [], erreurs: [], doublons: [] };
+  const res: ResultatImport = { valides: [], lignesValides: [], erreurs: [], doublons: [] };
   const occurrences = new Map<string, number>();
   const cell = (l: Cellule[], champ: ChampImport): Cellule | undefined =>
     corr[champ] === undefined ? undefined : l[corr[champ]!];
@@ -158,6 +160,7 @@ export function convertirLignes(
       return;
     }
     res.valides.push(operation);
+    res.lignesValides.push(ligne);
   });
   return res;
 }

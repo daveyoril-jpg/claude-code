@@ -29,6 +29,7 @@ describe('import Excel', () => {
     expect(corr).toMatchObject({ date: 0, libelle: 1, categorie: 2, montant: 3, especes: 4, airtel: 5 });
     const r = convertirLignes(f.lignes, corr, { ...ref, dejaImportees: new Set() });
     expect(r.valides).toHaveLength(2);
+    expect(r.lignesValides).toEqual([2, 3]);
     expect(r.valides[0]).toMatchObject({ date: '2026-03-05', type: 'vente_jour', montantTTC: 1250000, source: 'import' });
     expect(r.valides[1]).toMatchObject({ type: 'achat', repartition: [{ modeId: 'especes', montant: 1250000 }] });
     expect(r.erreurs.map((e) => e.ligne)).toEqual([4, 5]);
