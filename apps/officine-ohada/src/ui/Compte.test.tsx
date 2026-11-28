@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { Compte } from './Compte';
 import { DepotProvider } from './DepotContext';
@@ -17,18 +17,24 @@ const nomUnique = () => `test-compte-${Date.now()}-${compteur++}`;
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   window.location.hash = '';
 });
 
 type Reponse = { data: unknown; error: { message: string } | null };
 
 /** Faux client Supabase : un utilisateur connecté, les tables et RPC données. */
-function clientFactice(opts: { rpc?: Record<string, unknown>; tables?: Record<string, unknown[]> } = {}) {
+function clientFactice(opts: {
+  rpc?: Record<string, unknown>;
+  rpcErreur?: Record<string, string>;
+  tables?: Record<string, unknown[]>;
+} = {}) {
   const rpc: [string, Record<string, unknown>][] = [];
   const client: ClientSupabase = {
     rpc: async (nom, args) => {
       rpc.push([nom, args]);
-      return { data: opts.rpc?.[nom] ?? null, error: null };
+      const erreur = opts.rpcErreur?.[nom];
+      return erreur ? { data: null, error: { message: erreur } } : { data: opts.rpc?.[nom] ?? null, error: null };
     },
     from: (table) => ({
       select: () => {
@@ -158,5 +164,108 @@ describe('écran Compte', () => {
     await u.click(screen.getByRole('button', { name: "Générer un code d'invitation" }));
     expect(await screen.findByText('K7M2P9QX')).toBeTruthy();
     expect(rpc[1]).toEqual(['creer_invitation', { officine: 'off-9', role: 'saisie' }]);
+  });
+
+  it('un code refusé laisse la file d\'envoi intacte', async () => {
+    const nom = nomUnique();
+    const depot = await Depot.ouvrir(nom);
+    await depot.enregistrerParametres({ ...(await depot.parametres()), tauxTVA: 10 });
+    const { client } = clientFactice({ rpcErreur: { rejoindre_officine: 'invitation_invalide' } });
+    render(
+      <DepotProvider nom={nom}>
+        <SyncProvider serveur={new ServeurMemoire()} client={client} session={SANS_OFFICINE}><Compte /></SyncProvider>
+      </DepotProvider>,
+    );
+    const u = userEvent.setup();
+    await u.type(await screen.findByLabelText("Code d'invitation"), 'ZZZZ2345');
+    await u.click(screen.getByRole('button', { name: 'Rejoindre avec un code' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('Code invalide ou expiré');
+    expect(await depot.fileSync()).toHaveLength(1);
+    expect(await depot.lireMeta('officineId')).toBeUndefined();
+  });
+});
+
+describe('appareil rattaché à une officine sans rôle connu en session', () => {
+  const OFF = 'off-1';
+  const SAISIE: Session = {
+    utilisateur: { id: 'u1', email: 'vendeur@exemple.ga' },
+    officines: [{ id: OFF, nom: 'Pharmacie du Centre', role: 'saisie' }],
+  };
+
+  async function monterApp(nom: string, session: Session, client?: ClientSupabase, serveur = new ServeurMemoire()) {
+    window.location.hash = '#/compte';
+    render(
+      <DepotProvider nom={nom}>
+        <SyncProvider serveur={serveur} client={client} session={session} intervalleMs={600000}>
+          <App />
+        </SyncProvider>
+      </DepotProvider>,
+    );
+  }
+
+  it('un vendeur déconnecté garde les restrictions du rôle saisie', async () => {
+    const nom = nomUnique();
+    const depot = await Depot.ouvrir(nom);
+    await depot.ecrireMeta('officineId', OFF);
+    const { client } = clientFactice();
+    await monterApp(nom, SAISIE, client);
+    await waitFor(async () => expect(await depot.lireMeta('roleOfficine')).toBe('saisie'));
+    const u = userEvent.setup();
+    await u.click(await screen.findByRole('button', { name: 'Se déconnecter' }));
+    await screen.findByRole('button', { name: 'Se connecter' });
+    window.location.hash = '#/parametres';
+    expect(await screen.findByText('Accès réservé au propriétaire et au comptable')).toBeTruthy();
+  });
+
+  it('une session non membre est restreinte et peut détacher l\'appareil', async () => {
+    const nom = nomUnique();
+    const depot = await Depot.ouvrir(nom);
+    await depot.ecrireMeta('officineId', OFF);
+    await monterApp(nom, SANS_OFFICINE);
+    expect(await screen.findByRole('button', { name: "Détacher cet appareil de l'officine" })).toBeTruthy();
+    window.location.hash = '#/comptabilite';
+    expect(await screen.findByText('Accès réservé au propriétaire et au comptable')).toBeTruthy();
+  });
+
+  it('refuse de détacher tant que des modifications ne sont pas envoyées', async () => {
+    const nom = nomUnique();
+    const depot = await depotAvecOperation(nom);
+    await depot.ecrireMeta('officineId', OFF);
+    const confirmer = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    // Le serveur n'accepte rien de ce compte (ici : injoignable) : la file reste pleine.
+    const serveur = new ServeurMemoire();
+    serveur.couper(true);
+    await monterApp(nom, SANS_OFFICINE, undefined, serveur);
+    const u = userEvent.setup();
+    await u.click(await screen.findByRole('button', { name: "Détacher cet appareil de l'officine" }));
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'Des modifications ne sont pas encore envoyées. Reconnectez-vous et synchronisez d\'abord.',
+    );
+    expect(confirmer).not.toHaveBeenCalled();
+    expect(await depot.operations()).toHaveLength(1);
+    expect(await depot.lireMeta('officineId')).toBe(OFF);
+  });
+
+  it('détache l\'appareil : données retirées, mode local, tous les écrans accessibles', async () => {
+    const nom = nomUnique();
+    const depot = await depotAvecOperation(nom);
+    await depot.ecrireMeta('officineId', OFF);
+    await depot.ecrireMeta('roleOfficine', 'saisie');
+    await depot.retirerDeFile((await depot.fileSync()).map((e) => e.n!));
+    const confirmer = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    await monterApp(nom, SANS_OFFICINE);
+    const u = userEvent.setup();
+    await u.click(await screen.findByRole('button', { name: "Détacher cet appareil de l'officine" }));
+    expect(confirmer).toHaveBeenCalledWith('Les données de l\'officine seront retirées de cet appareil. Elles restent en ligne. Continuer ?');
+    expect(await screen.findByRole('button', { name: 'Créer mon officine en ligne' })).toBeTruthy();
+    expect(await depot.estVide()).toBe(true);
+    expect(await depot.lireMeta('officineId')).toBeUndefined();
+    expect(await depot.lireMeta('roleOfficine')).toBeUndefined();
+    expect(screen.queryByText(/Synchronisé|En attente|Hors ligne/)).toBeNull();
+    const nav = screen.getByRole('navigation', { name: 'Navigation principale' });
+    expect(within(nav).getByRole('link', { name: 'Comptabilité' })).toBeTruthy();
+    window.location.hash = '#/parametres';
+    await waitFor(() => expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Paramètres'));
+    expect(screen.queryByText('Accès réservé au propriétaire et au comptable')).toBeNull();
   });
 });

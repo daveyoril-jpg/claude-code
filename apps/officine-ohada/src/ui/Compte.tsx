@@ -50,7 +50,14 @@ export function Compte() {
       </section>
     );
   }
-  if (!sync.session?.utilisateur) return <Connexion />;
+  if (!sync.session?.utilisateur) {
+    return (
+      <div className="parametres">
+        <Connexion />
+        {sync.officineId && <Detacher />}
+      </div>
+    );
+  }
   if (!sync.officineId) return <ChoixOfficine />;
   return <MonOfficine />;
 }
@@ -129,7 +136,9 @@ function ChoixOfficine() {
   /** Rejoindre suppose un appareil vide : ses données ne doivent pas se mêler à celles de l'officine. */
   const verifierVide = async () => {
     if (!(await depot.estVide())) throw new ErreurSaisie(REFUS_REJOINDRE);
-    // Réglages modifiés localement : ils ne partent pas vers l'officine rejointe.
+  };
+  /** Réglages modifiés localement : ils ne partent pas vers l'officine rejointe. */
+  const viderFile = async () => {
     await depot.retirerDeFile((await depot.fileSync()).map((e) => e.n!));
   };
 
@@ -148,11 +157,13 @@ function ChoixOfficine() {
     adhesion.executer(async () => {
       await verifierVide();
       const id = await rejoindreOfficine(client, code.trim().toUpperCase());
+      await viderFile();
       await rattacherOfficine(id, false);
     });
   };
   const utiliser = (id: string) => adhesion.executer(async () => {
     await verifierVide();
+    await viderFile();
     await rattacherOfficine(id, false);
   });
 
@@ -219,7 +230,35 @@ function MonOfficine() {
         </div>
       </section>
       {role === 'proprietaire' && officineId && <Membres officineId={officineId} />}
+      <Detacher />
     </div>
+  );
+}
+
+const CONFIRMER_DETACHER = 'Les données de l\'officine seront retirées de cet appareil. Elles restent en ligne. Continuer ?';
+
+function Detacher() {
+  const depot = useDepot();
+  const { detacherOfficine } = useSync();
+  const { occupe, erreur, executer } = useAction();
+  const detacher = () => executer(async () => {
+    if ((await depot.fileSync()).length > 0) {
+      throw new ErreurSaisie('Des modifications ne sont pas encore envoyées. Reconnectez-vous et synchronisez d\'abord.');
+    }
+    if (!window.confirm(CONFIRMER_DETACHER)) return;
+    await detacherOfficine();
+  });
+  return (
+    <section className="carte formulaire">
+      <h2>Cet appareil</h2>
+      <p className="aide">Cet appareil est rattaché à une officine en ligne.</p>
+      {erreur && <p className="erreur" role="alert">{erreur}</p>}
+      <div className="actions">
+        <button className="bouton danger" type="button" disabled={occupe} onClick={detacher}>
+          Détacher cet appareil de l'officine
+        </button>
+      </div>
+    </section>
   );
 }
 

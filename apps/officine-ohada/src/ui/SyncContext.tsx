@@ -13,7 +13,10 @@ export interface ValeurSync {
   etat: EtatSynchronisation;
   /** Enregistrements distincts en attente d'envoi. */
   enAttente: number;
-  /** Rôle dans l'officine de cet appareil ; null hors ligne de compte (tout est permis, comme au plan 1). */
+  /**
+   * Rôle dans l'officine de cet appareil : celui de la session, sinon le dernier connu sur l'appareil,
+   * sinon 'saisie' (le plus restreint). null seulement sans officine (tout est permis, comme au plan 1).
+   */
   role: Role | null;
   synchroniserMaintenant(): Promise<void>;
   /** Synchronisation en ligne configurée (sinon les données restent sur l'appareil). */
@@ -26,6 +29,8 @@ export interface ValeurSync {
   actualiserSession(): Promise<void>;
   /** Associe l'appareil à l'officine puis synchronise ; `premierEnvoi` met d'abord tout le contenu local en file. */
   rattacherOfficine(id: string, premierEnvoi: boolean): Promise<void>;
+  /** Retire les données de l'officine de l'appareil (refusé si la file n'est pas vide) et repasse en mode local. */
+  detacherOfficine(): Promise<void>;
   deconnecter(): Promise<void>;
 }
 
@@ -35,12 +40,13 @@ const sansEffet = async () => {};
 const LOCAL: ValeurSync = {
   etat: 'local', enAttente: 0, role: null, synchroniserMaintenant: sansEffet,
   enLigne: false, client: null, session: null, officineId: null, erreur: null,
-  actualiserSession: sansEffet, rattacherOfficine: sansEffet, deconnecter: sansEffet,
+  actualiserSession: sansEffet, rattacherOfficine: sansEffet, detacherOfficine: sansEffet, deconnecter: sansEffet,
 };
 
 const Contexte = createContext<ValeurSync>(LOCAL);
 
 const CLE_OFFICINE = 'officineId';
+const CLE_ROLE = 'roleOfficine';
 /** Dernière session connue, pour garder le rôle au démarrage hors ligne. */
 const CLE_SESSION = 'officine-ohada:session';
 
@@ -83,6 +89,7 @@ export function SyncProvider({ children, intervalleMs = 60000, antiRebondMs = 20
   });
   const [session, setSession] = useState<Session | null>(sessionInitiale);
   const [officineId, setOfficineId] = useState<string | null | undefined>(serveur ? undefined : null);
+  const [roleMemorise, setRoleMemorise] = useState<Role | null>(null);
   const [enAttente, setEnAttente] = useState(0);
   const [resultat, setResultat] = useState<Resultat | null>(null);
   const [erreur, setErreur] = useState<string | null>(null);
@@ -138,21 +145,37 @@ export function SyncProvider({ children, intervalleMs = 60000, antiRebondMs = 20
   useEffect(() => {
     if (!serveur) return;
     let vivant = true;
-    depot.lireMeta<string>(CLE_OFFICINE).then((id) => { if (vivant) setOfficineId(id ?? null); });
+    Promise.all([depot.lireMeta<string>(CLE_OFFICINE), depot.lireMeta<Role>(CLE_ROLE)]).then(([id, r]) => {
+      if (!vivant) return;
+      setRoleMemorise(r ?? null);
+      setOfficineId(id ?? null);
+    });
     return () => { vivant = false; };
   }, [depot, serveur]);
 
-  const actualiserSession = useCallback(async () => {
+  const lireEtGarderSession = useCallback(async () => {
     if (!client) return;
+    const s = await lireSession(client);
+    setSession(s);
+    mettreEnCache(s);
+  }, [client]);
+
+  const actualiserSession = useCallback(async () => {
     try {
-      const s = await lireSession(client);
-      setSession(s);
-      mettreEnCache(s);
+      await lireEtGarderSession();
     } catch (e) {
       // Hors ligne : on garde la dernière session connue.
       if (!(e instanceof ErreurReseau)) throw e;
     }
-  }, [client]);
+  }, [lireEtGarderSession]);
+
+  const roleSession = (officineId && session?.officines.find((o) => o.id === officineId)?.role) || null;
+  // Le rôle lu en session est mémorisé sur l'appareil, pour rester restreint une fois déconnecté.
+  useEffect(() => {
+    if (!officineId || !roleSession || roleSession === roleMemorise) return;
+    setRoleMemorise(roleSession);
+    depot.ecrireMeta(CLE_ROLE, roleSession).catch(() => {});
+  }, [depot, officineId, roleSession, roleMemorise]);
 
   useEffect(() => {
     if (client && !injecte.session) actualiserSession().catch(() => {});
@@ -187,13 +210,25 @@ export function SyncProvider({ children, intervalleMs = 60000, antiRebondMs = 20
   }, [actif, version, compter, lancer, antiRebondMs]);
 
   const rattacherOfficine = useCallback(async (id: string, premierEnvoi: boolean) => {
+    // La session (et donc le rôle) d'abord : l'appareil n'est rattaché que si elle a pu être lue.
+    await lireEtGarderSession();
     await depot.ecrireMeta(CLE_OFFICINE, id);
     if (premierEnvoi) await depot.toutMettreEnFile();
-    await actualiserSession();
     courant.current = { actif: true, officineId: id };
     setOfficineId(id);
     await lancer();
-  }, [depot, actualiserSession, lancer]);
+  }, [depot, lireEtGarderSession, lancer]);
+
+  const detacherOfficine = useCallback(async () => {
+    await depot.detacherOfficine();
+    courant.current = { actif: false, officineId: null };
+    setOfficineId(null);
+    setRoleMemorise(null);
+    setResultat(null);
+    setErreur(null);
+    setEnAttente(0);
+    rafraichir();
+  }, [depot, rafraichir]);
 
   const deconnecter = useCallback(async () => {
     if (client) await seDeconnecter(client);
@@ -203,7 +238,7 @@ export function SyncProvider({ children, intervalleMs = 60000, antiRebondMs = 20
     setResultat(null);
   }, [client]);
 
-  const role = (officineId && session?.officines.find((o) => o.id === officineId)?.role) || null;
+  const role: Role | null = officineId ? roleSession ?? roleMemorise ?? 'saisie' : null;
   const etat: EtatSynchronisation = !actif ? 'local'
     : resultat === 'hors_ligne' ? 'hors_ligne'
     : resultat === 'erreur' ? 'erreur'
@@ -213,8 +248,9 @@ export function SyncProvider({ children, intervalleMs = 60000, antiRebondMs = 20
   const valeur = useMemo<ValeurSync>(() => ({
     etat, enAttente, role, synchroniserMaintenant: lancer,
     enLigne: !!serveur, client, session, officineId: officineId ?? null, erreur,
-    actualiserSession, rattacherOfficine, deconnecter,
-  }), [etat, enAttente, role, lancer, serveur, client, session, officineId, erreur, actualiserSession, rattacherOfficine, deconnecter]);
+    actualiserSession, rattacherOfficine, detacherOfficine, deconnecter,
+  }), [etat, enAttente, role, lancer, serveur, client, session, officineId, erreur,
+    actualiserSession, rattacherOfficine, detacherOfficine, deconnecter]);
 
   // Le rôle dépend de l'officine mémorisée : on attend sa lecture pour ne rien montrer de réservé.
   if (officineId === undefined) return <p className="chargement">Chargement…</p>;

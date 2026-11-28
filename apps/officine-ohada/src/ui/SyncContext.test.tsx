@@ -4,9 +4,10 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
 import { App } from './App';
 import { DepotProvider } from './DepotContext';
-import { SyncProvider } from './SyncContext';
+import { SyncProvider, useSync, type ValeurSync } from './SyncContext';
 import { Depot } from '../data/depot';
 import { ServeurMemoire } from '../sync/serveur-memoire';
+import type { Changement } from '../sync/serveur';
 import { synchroniser } from '../sync/synchroniser';
 import type { Role, Session } from '../sync/session';
 
@@ -112,3 +113,68 @@ describe('rôle saisie', () => {
     expect(screen.queryByText('Accès réservé au propriétaire et au comptable')).toBeNull();
   });
 });
+
+/** Compte les passages de synchronisation (un `recevoir` vide clôt chaque passage) ; peut retenir le premier. */
+class ServeurCompteur extends ServeurMemoire {
+  passages = 0;
+  private liberer: (() => void) | null = null;
+  private retenue: Promise<void> | null = null;
+  retenir() { this.retenue = new Promise((r) => { this.liberer = r; }); }
+  relacher() { this.liberer?.(); this.retenue = null; }
+  async recevoir(officineId: string, curseur: number | null, limite: number): Promise<{ changements: Changement[]; curseur: number | null }> {
+    if (this.retenue) await this.retenue;
+    const r = await super.recevoir(officineId, curseur, limite);
+    if (r.changements.length === 0) this.passages += 1;
+    return r;
+  }
+}
+
+describe('ordonnancement des synchronisations', () => {
+  let valeur: ValeurSync | null = null;
+  function Sonde() { valeur = useSync(); return null; }
+
+  async function monterSonde(serveur: ServeurMemoire) {
+    const nom = nomUnique();
+    const depot = await Depot.ouvrir(nom);
+    await depot.ecrireMeta('officineId', OFFICINE);
+    render(
+      <DepotProvider nom={nom}>
+        <SyncProvider serveur={serveur} session={sessionAvec('proprietaire')} antiRebondMs={10} intervalleMs={600000}>
+          <Sonde />
+        </SyncProvider>
+      </DepotProvider>,
+    );
+    return depot;
+  }
+  const attendre = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  it('une demande pendant un passage en relance exactement un après lui', async () => {
+    const serveur = new ServeurCompteur();
+    serveur.retenir();
+    await monterSonde(serveur);
+    await waitFor(() => expect(valeur?.etat).toBeDefined());
+    // Le passage de démarrage est retenu : trois demandes pendant ce temps.
+    const demandes = [valeur!.synchroniserMaintenant(), valeur!.synchroniserMaintenant(), valeur!.synchroniserMaintenant()];
+    serveur.relacher();
+    await Promise.all(demandes);
+    await attendre(100);
+    expect(serveur.passages).toBe(2);
+  });
+
+  it('des changements reçus ne déclenchent pas d\'autre synchronisation', async () => {
+    const serveur = new ServeurCompteur();
+    const autre = await Depot.ouvrir(nomUnique());
+    await autre.ajouterOperation({
+      date: '2026-11-02', type: 'depense', categorieId: 'depense_loyer', libelle: 'Loyer',
+      montantTTC: 150000, repartition: [{ modeId: 'especes', montant: 150000 }], source: 'saisie',
+    });
+    await synchroniser(autre, serveur, OFFICINE);
+    serveur.passages = 0;
+    const depot = await monterSonde(serveur);
+    await waitFor(async () => expect(await depot.operations()).toHaveLength(1));
+    await waitFor(() => expect(valeur?.etat).toBe('synchronise'));
+    await attendre(150);
+    expect(serveur.passages).toBe(1);
+  });
+});
+

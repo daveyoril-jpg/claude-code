@@ -206,3 +206,41 @@ describe('Depot — métadonnées de synchronisation', () => {
     expect(await d.fileSync()).toHaveLength(0);
   });
 });
+
+describe('Depot — détacher l\'appareil de l\'officine', () => {
+  it('refuse tant que la file d\'envoi n\'est pas vide', async () => {
+    const d = await Depot.ouvrir(nouveau());
+    await d.ajouterOperation(vente);
+    await d.ecrireMeta('officineId', 'off-1');
+    await expect(d.detacherOfficine()).rejects.toThrow(
+      'Des modifications ne sont pas encore envoyées. Reconnectez-vous et synchronisez d\'abord.',
+    );
+    expect(await d.operations()).toHaveLength(1);
+    expect(await d.lireMeta('officineId')).toBe('off-1');
+  });
+
+  it('retire les données de l\'officine et les clés de synchronisation, remet les valeurs par défaut', async () => {
+    const nom = nouveau();
+    const d = await Depot.ouvrir(nom);
+    const appareil = await d.appareilId();
+    await d.ajouterOperation(vente);
+    await d.enregistrerParametres({ ...(await d.parametres()), tauxTVA: 10 });
+    await d.cloturerPeriode('2026-01-31');
+    for (const [cle, valeur] of [['officineId', 'off-1'], ['roleOfficine', 'saisie'], ['curseurSync', 12]] as const) {
+      await d.ecrireMeta(cle, valeur);
+    }
+    await d.retirerDeFile((await d.fileSync()).map((e) => e.n!));
+    await d.detacherOfficine();
+    expect(await d.estVide()).toBe(true);
+    expect((await d.parametres()).tauxTVA).toBe(18);
+    expect((await d.parametres()).maj).toBe(MAJ_DEFAUT);
+    expect((await d.comptes()).length).toBeGreaterThan(0);
+    expect((await d.categories()).length).toBeGreaterThan(0);
+    expect(await d.dateCloture()).toBeNull();
+    for (const cle of ['officineId', 'roleOfficine', 'curseurSync']) expect(await d.lireMeta(cle)).toBeUndefined();
+    expect(await d.appareilId()).toBe(appareil);
+    expect(await d.fileSync()).toHaveLength(0);
+    const rouvert = await Depot.ouvrir(nom);
+    expect(await rouvert.estVide()).toBe(true);
+  });
+});

@@ -13,8 +13,10 @@ const CLE_CLOTURE = 'dateCloture';
 const CLE_INITIALISE = 'initialise';
 /** Seule clé meta partagée entre appareils ; toutes les autres restent locales. */
 const META_SYNCHRONISEES = new Set([CLE_CLOTURE]);
+/** Rattachement de l'appareil à une officine en ligne. */
+const CLES_OFFICINE = ['officineId', 'roleOfficine', 'curseurSync'];
 /** Clés propres à cet appareil : jamais reprises d'une sauvegarde, conservées à la restauration. */
-const CLES_APPAREIL = new Set([CLE_APPAREIL, 'curseurSync', 'officineId']);
+const CLES_APPAREIL = new Set([CLE_APPAREIL, ...CLES_OFFICINE]);
 
 export class Depot {
   private constructor(private readonly db: BaseOfficine, private readonly horloge: Horloge) {}
@@ -24,12 +26,8 @@ export class Depot {
     await db.open();
     const appareil = await db.transaction('rw', [db.parametres, db.comptes, db.categories, db.meta], async () => {
       if (!(await db.meta.get(CLE_INITIALISE))) {
-        // Valeurs par défaut : pas mises en file, `maj` minimal pour que toute vraie version l'emporte.
-        const maj = MAJ_DEFAUT;
-        await db.parametres.put({ ...parametresParDefaut(new Date().getFullYear()), id: 'courant', maj });
-        await db.comptes.bulkPut(planComptableParDefaut().map((c) => ({ ...c, maj })));
-        await db.categories.bulkPut(categoriesParDefaut().map((c) => ({ ...c, maj })));
-        await db.meta.put({ cle: CLE_INITIALISE, valeur: true, maj });
+        await Depot.ecrireValeursParDefaut(db);
+        await db.meta.put({ cle: CLE_INITIALISE, valeur: true, maj: MAJ_DEFAUT });
       }
       const existant = (await db.meta.get(CLE_APPAREIL))?.valeur as string | undefined;
       if (existant) return existant;
@@ -43,6 +41,30 @@ export class Depot {
       await db.table(t).each((l: { maj?: string }) => { if (l.maj) horloge.observer(l.maj); });
     }
     return new Depot(db, horloge);
+  }
+
+  /** Valeurs par défaut : pas mises en file, `maj` minimal pour que toute vraie version l'emporte. */
+  private static async ecrireValeursParDefaut(db: BaseOfficine): Promise<void> {
+    const maj = MAJ_DEFAUT;
+    await db.parametres.put({ ...parametresParDefaut(new Date().getFullYear()), id: 'courant', maj });
+    await db.comptes.bulkPut(planComptableParDefaut().map((c) => ({ ...c, maj })));
+    await db.categories.bulkPut(categoriesParDefaut().map((c) => ({ ...c, maj })));
+  }
+
+  /**
+   * Retire de l'appareil les données de l'officine (elles restent en ligne) : opérations, écritures,
+   * réglages remis par défaut, clôture et clés de synchronisation effacées. Refusé si la file n'est pas vide.
+   */
+  async detacherOfficine(): Promise<void> {
+    const { db } = this;
+    await db.transaction('rw', [db.parametres, db.comptes, db.categories, db.operations, db.ecritures, db.meta, db.file_sync], async () => {
+      if ((await db.file_sync.count()) > 0) {
+        throw new ErreurSaisie('Des modifications ne sont pas encore envoyées. Reconnectez-vous et synchronisez d\'abord.');
+      }
+      await Promise.all([db.parametres.clear(), db.comptes.clear(), db.categories.clear(), db.operations.clear(), db.ecritures.clear()]);
+      await Depot.ecrireValeursParDefaut(db);
+      await db.meta.bulkDelete([CLE_CLOTURE, ...CLES_OFFICINE]);
+    });
   }
 
   async appareilId(): Promise<string> {
