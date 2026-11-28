@@ -1,10 +1,16 @@
 import { ErreurSaisie, genererEcriture } from '../domain/ecritures';
 import { lireDate, lireMontant } from '../domain/montant';
-import type { Categorie, Operation, Parametres, TypeOperation } from '../domain/types';
+import { parametresParDefaut } from '../domain/parametres';
+import type { Categorie, ModePaiement, Operation, Parametres, TypeOperation } from '../domain/types';
 import type { Cellule } from './lecture';
 
-export type ChampImport = 'date' | 'libelle' | 'type' | 'categorie' | 'montant' | 'especes' | 'airtel' | 'banque' | 'fournisseur';
+export type ChampFixe = 'date' | 'libelle' | 'type' | 'categorie' | 'montant' | 'fournisseur';
+/** Champ fixe, ou `mode:<id>` pour la colonne d'un mode de paiement de parametres.modesPaiement. */
+export type ChampImport = ChampFixe | `mode:${string}`;
 export type Correspondance = Partial<Record<ChampImport, number>>;
+
+export const champMode = (modeId: string): ChampImport => `mode:${modeId}`;
+const modeDuChamp = (champ: string): string | null => (champ.startsWith('mode:') ? champ.slice(5) : null);
 
 export interface ResultatImport {
   valides: Omit<Operation, 'id'>[];
@@ -20,7 +26,7 @@ const MOTS_VIDES = new Set(['de', 'd', 'des', 'du', 'la', 'le', 'les', 'l']);
 function normaliser(s: string): string {
   return s
     .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
+    .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .split(/[^a-z0-9]+/)
     .filter((m) => m && !MOTS_VIDES.has(m))
@@ -28,27 +34,60 @@ function normaliser(s: string): string {
     .join(' ');
 }
 
-const MOTIFS: [ChampImport, RegExp][] = [
+const AVANT_PAIEMENT: [ChampFixe, RegExp][] = [
   ['date', /^date/],
   ['libelle', /^(libelle|designation|description|intitule|objet)/],
   ['categorie', /^categor/],
   ['type', /^(type|nature)/],
-  // Les colonnes de paiement passent avant « montant » : « Total espèces » n'est pas le total.
-  ['especes', /espece|cash|caisse/],
-  ['airtel', /airtel|mobile money/],
-  ['banque', /banque|virement|cheque/],
+];
+// Les colonnes de paiement passent avant « montant » : « Total espèces » n'est pas le total.
+const APRES_PAIEMENT: [ChampFixe, RegExp][] = [
   ['montant', /^(montant|total|ttc)/],
   ['fournisseur', /^(fournisseur|grossiste)/],
 ];
 
-export function devinerCorrespondance(entetes: string[]): Correspondance {
+/** Autres mots reconnus pour les modes fournis par défaut (le libellé et l'id restent la règle générale). */
+const SYNONYMES_MODE: Record<string, string[]> = {
+  especes: ['cash', 'caisse'],
+  airtel: ['mobile money'],
+  banque: ['virement', 'cheque'],
+};
+
+/** Vrai si les mots normalisés de `motif` apparaissent, à la suite, dans l'en-tête normalisé. */
+const contient = (entete: string, motif: string) => motif !== '' && ` ${entete} `.includes(` ${motif} `);
+
+function modeReconnu(entete: string, mode: ModePaiement): boolean {
+  return [mode.libelle, mode.id, ...(SYNONYMES_MODE[mode.id] ?? [])].some((m) => contient(entete, normaliser(m)));
+}
+
+export function devinerCorrespondance(
+  entetes: string[],
+  modes: ModePaiement[] = parametresParDefaut(2000).modesPaiement,
+): Correspondance {
   const corr: Correspondance = {};
   entetes.forEach((e, i) => {
     const n = normaliser(e);
-    const trouve = MOTIFS.find(([champ, motif]) => corr[champ] === undefined && motif.test(n));
-    if (trouve) corr[trouve[0]] = i;
+    const libre = (champ: ChampImport) => corr[champ] === undefined;
+    const fixe = (motifs: [ChampFixe, RegExp][]) => motifs.find(([champ, motif]) => libre(champ) && motif.test(n))?.[0];
+    const mode = modes.find((m) => libre(champMode(m.id)) && modeReconnu(n, m));
+    const champ = fixe(AVANT_PAIEMENT) ?? (mode ? champMode(mode.id) : undefined) ?? fixe(APRES_PAIEMENT);
+    if (champ) corr[champ] = i;
   });
   return corr;
+}
+
+const ANCIENNES_CLES: Record<string, ChampImport> = { especes: 'mode:especes', airtel: 'mode:airtel', banque: 'mode:banque' };
+
+/**
+ * Correspondance mémorisée, remise à jour : anciennes clés especes/airtel/banque renommées en `mode:<id>`,
+ * colonnes de modes de paiement supprimés depuis retirées (elles n'ont plus de liste de choix).
+ */
+export function migrerCorrespondance(c: Record<string, number>, modes: ModePaiement[]): Correspondance {
+  return Object.fromEntries(
+    Object.entries(c)
+      .map(([cle, i]) => [ANCIENNES_CLES[cle] ?? cle, i] as const)
+      .filter(([cle]) => { const id = modeDuChamp(cle); return id === null || modes.some((m) => m.id === id); }),
+  );
 }
 
 /** Empreinte cyrb53 (53 bits, hexadécimale) : stable d'un import à l'autre. */
@@ -91,6 +130,14 @@ export function convertirLignes(
   const occurrences = new Map<string, number>();
   const cell = (l: Cellule[], champ: ChampImport): Cellule | undefined =>
     corr[champ] === undefined ? undefined : l[corr[champ]!];
+  const modes = ref.parametres.modesPaiement;
+  const ordreMode = (id: string) => { const r = modes.findIndex((m) => m.id === id); return r < 0 ? modes.length : r; };
+  // Colonnes de paiement dans l'ordre des modes ; un mode supprimé depuis est signalé par genererEcriture.
+  const modesImportes = Object.keys(corr)
+    .map(modeDuChamp)
+    .filter((id): id is string => id !== null)
+    .sort((a, b) => ordreMode(a) - ordreMode(b));
+  const modeParDefaut = (modes.find((m) => m.id === 'especes') ?? modes[0])?.id;
 
   lignes.forEach((l, i) => {
     if (l.every(vide)) return;
@@ -121,16 +168,17 @@ export function convertirLignes(
 
     const fournisseur = texte(cell(l, 'fournisseur'));
     const repartition: { modeId: string; montant: number }[] = [];
-    for (const modeId of ['especes', 'airtel', 'banque'] as const) {
-      const brut = cell(l, modeId);
+    for (const modeId of modesImportes) {
+      const brut = cell(l, champMode(modeId));
       if (vide(brut)) continue;
       const m = lireMontant(brut as string | number);
-      if (m === null) return erreur(`Montant illisible (${modeId}) : ${texte(brut)}`);
+      if (m === null) return erreur(`Montant illisible (${modes.find((x) => x.id === modeId)?.libelle ?? modeId}) : ${texte(brut)}`);
       if (m !== 0) repartition.push({ modeId, montant: m });
     }
     const aCredit = repartition.length === 0 && fournisseur !== '' && (categorie.type === 'achat' || categorie.type === 'depense');
     if (repartition.length === 0 && !aCredit && categorie.type !== 'vente_credit') {
-      repartition.push({ modeId: 'especes', montant });
+      if (!modeParDefaut) return erreur('Aucun mode de paiement défini dans les paramètres.');
+      repartition.push({ modeId: modeParDefaut, montant });
     }
 
     const libelle = texte(cell(l, 'libelle')) || categorie.libelle;

@@ -1,14 +1,23 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useDepot, useVersion } from './DepotContext';
 import { lireClasseur, type Feuille } from '../import/lecture';
-import { convertirLignes, devinerCorrespondance, type ChampImport, type Correspondance } from '../import/correspondance';
+import {
+  champMode, convertirLignes, devinerCorrespondance, migrerCorrespondance, type ChampImport, type Correspondance,
+} from '../import/correspondance';
 import { modeleSaisie } from '../export/excel';
 import { telecharger } from './telecharger';
-import type { Categorie, Parametres } from '../domain/types';
+import type { Categorie, ModePaiement, Parametres } from '../domain/types';
 
-const CHAMPS: [ChampImport, string][] = [
+const CHAMPS_AVANT: [ChampImport, string][] = [
   ['date', 'Date'], ['libelle', 'Libellé'], ['type', 'Type'], ['categorie', 'Catégorie'], ['montant', 'Montant'],
-  ['especes', 'Espèces'], ['airtel', 'Airtel Money'], ['banque', 'Banque'], ['fournisseur', 'Fournisseur'],
+];
+const CHAMPS_APRES: [ChampImport, string][] = [['fournisseur', 'Fournisseur']];
+
+/** Champs proposés : champs fixes, puis une colonne par mode de paiement des paramètres. */
+const champsPour = (modes: ModePaiement[]): [ChampImport, string][] => [
+  ...CHAMPS_AVANT,
+  ...modes.map((m): [ChampImport, string] => [champMode(m.id), m.libelle]),
+  ...CHAMPS_APRES,
 ];
 
 const cleCorrespondance = (entetes: string[]) => 'correspondance:' + entetes.join('|');
@@ -28,16 +37,6 @@ export function Importer() {
   const feuille = feuilles[indexFeuille];
   const cleEntetes = feuille ? cleCorrespondance(feuille.entetes) : null;
 
-  // Correspondance mémorisée pour ces en-têtes, sinon devinée.
-  useEffect(() => {
-    if (!feuille) return;
-    let actif = true;
-    const devinee = devinerCorrespondance(feuille.entetes);
-    setCorr(devinee);
-    depot.lireMeta<Correspondance>(cleCorrespondance(feuille.entetes)).then((m) => { if (actif && m) setCorr(m); });
-    return () => { actif = false; };
-  }, [depot, feuille]);
-
   // Données de référence (relues après chaque import pour détecter les doublons).
   const [versionRef, setVersionRef] = useState(0);
   useEffect(() => {
@@ -48,13 +47,30 @@ export function Importer() {
     return () => { actif = false; };
   }, [depot, versionRef]);
 
+  // Modes de paiement des paramètres ; la clé ne change que si les modes eux-mêmes changent.
+  const cleModes = ref ? JSON.stringify(ref.parametres.modesPaiement) : null;
+  const modes = useMemo<ModePaiement[] | null>(() => (cleModes ? JSON.parse(cleModes) : null), [cleModes]);
+  const champs = useMemo(() => champsPour(modes ?? []), [modes]);
+
+  // Correspondance mémorisée pour ces en-têtes, sinon devinée.
+  useEffect(() => {
+    if (!feuille || !modes) return;
+    let actif = true;
+    setCorr(devinerCorrespondance(feuille.entetes, modes));
+    depot.lireMeta<Record<string, number>>(cleCorrespondance(feuille.entetes)).then((m) => {
+      if (actif && m) setCorr(migrerCorrespondance(m, modes));
+    });
+    return () => { actif = false; };
+  }, [depot, feuille, modes]);
+
   const apercu = useMemo(
     () => (feuille && ref ? convertirLignes(feuille.lignes, corr, ref) : null),
     [feuille, ref, corr],
   );
 
   async function telechargerModele() {
-    const donnees = modeleSaisie(await depot.categories());
+    const [categories, parametres] = await Promise.all([depot.categories(), depot.parametres()]);
+    const donnees = modeleSaisie(categories, parametres.modesPaiement);
     telecharger('modele-officine.xlsx', donnees);
   }
 
@@ -138,7 +154,7 @@ export function Importer() {
           )}
           <h2>Correspondance des colonnes</h2>
           <div className="correspondance">
-            {CHAMPS.map(([champ, libelle]) => (
+            {champs.map(([champ, libelle]) => (
               <label key={champ} className="champ">
                 <span>{libelle}</span>
                 <select value={corr[champ] === undefined ? '' : String(corr[champ])} onChange={(e) => changerChamp(champ, e.target.value)}>

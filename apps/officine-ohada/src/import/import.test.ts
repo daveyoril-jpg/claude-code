@@ -2,7 +2,7 @@ import * as XLSX from 'xlsx';
 import { describe, expect, it } from 'vitest';
 import { categoriesParDefaut } from '../domain/categories';
 import { parametresParDefaut } from '../domain/parametres';
-import { convertirLignes, devinerCorrespondance } from './correspondance';
+import { convertirLignes, devinerCorrespondance, migrerCorrespondance } from './correspondance';
 import { lireClasseur } from './lecture';
 
 function classeur(rows: unknown[][]): ArrayBuffer {
@@ -26,7 +26,7 @@ describe('import Excel', () => {
   const corr = devinerCorrespondance(f.entetes);
 
   it('lit, devine les colonnes, convertit, signale erreurs et doublons', () => {
-    expect(corr).toMatchObject({ date: 0, libelle: 1, categorie: 2, montant: 3, especes: 4, airtel: 5 });
+    expect(corr).toMatchObject({ date: 0, libelle: 1, categorie: 2, montant: 3, 'mode:especes': 4, 'mode:airtel': 5 });
     const r = convertirLignes(f.lignes, corr, { ...ref, dejaImportees: new Set() });
     expect(r.valides).toHaveLength(2);
     expect(r.lignesValides).toEqual([2, 3]);
@@ -45,7 +45,7 @@ describe('import Excel', () => {
       ['05/03/2026', 'Truc', 'Inconnue', 1000, null, 'X'],
       ['05/03/2026', null, 'Achat de médicaments', 5000, null, 'Laborex'],
     ];
-    const c = { date: 0, libelle: 1, categorie: 2, montant: 3, especes: 4, fournisseur: 5 };
+    const c = { date: 0, libelle: 1, categorie: 2, montant: 3, 'mode:especes': 4, fournisseur: 5 };
     const r = convertirLignes(lignes, c, { ...ref, dejaImportees: new Set() });
     expect(r.erreurs).toEqual([{ ligne: 2, message: 'Catégorie inconnue : Inconnue' }]);
     expect(r.valides[0]).toMatchObject({ libelle: 'Achat de médicaments', repartition: [], tiers: 'Laborex' });
@@ -75,6 +75,42 @@ describe('import Excel', () => {
   });
 
   it('une colonne « Total espèces » est un paiement, pas le montant', () => {
-    expect(devinerCorrespondance(['Date', 'Total', 'Total espèces', 'Airtel'])).toMatchObject({ montant: 1, especes: 2, airtel: 3 });
+    expect(devinerCorrespondance(['Date', 'Total', 'Total espèces', 'Airtel'])).toMatchObject({ montant: 1, 'mode:especes': 2, 'mode:airtel': 3 });
+  });
+
+  it('les modes par défaut reconnaissent Espèces, Airtel, Airtel Money et Banque', () => {
+    expect(devinerCorrespondance(['Espèces', 'Airtel Money', 'Banque'])).toEqual({ 'mode:especes': 0, 'mode:airtel': 1, 'mode:banque': 2 });
+    expect(devinerCorrespondance(['Montant', 'Airtel'])).toEqual({ montant: 0, 'mode:airtel': 1 });
+  });
+
+  it('une colonne pour un mode de paiement ajouté (Moov Money) est importée', () => {
+    const parametres = parametresParDefaut(2026);
+    parametres.modesPaiement.push({ id: 'moov_money', libelle: 'Moov Money', compte: '5522' });
+    const entetes = ['Date', 'Catégorie', 'Montant', 'Espèces', 'Moov Money'];
+    const c = devinerCorrespondance(entetes, parametres.modesPaiement);
+    expect(c).toEqual({ date: 0, categorie: 1, montant: 2, 'mode:especes': 3, 'mode:moov_money': 4 });
+    const r = convertirLignes(
+      [['05/03/2026', 'Vente de médicaments', 30000, 10000, 20000], ['06/03/2026', 'Vente de médicaments', 5000, null, 5000]],
+      c,
+      { categories: ref.categories, parametres, dejaImportees: new Set() },
+    );
+    expect(r.erreurs).toEqual([]);
+    expect(r.valides[0].repartition).toEqual([{ modeId: 'especes', montant: 10000 }, { modeId: 'moov_money', montant: 20000 }]);
+    expect(r.valides[1].repartition).toEqual([{ modeId: 'moov_money', montant: 5000 }]);
+  });
+
+  it('sans colonne de paiement, le montant va au mode espèces, sinon au premier mode', () => {
+    const parametres = { ...parametresParDefaut(2026), modesPaiement: [{ id: 'caisse', libelle: 'Caisse', compte: '571' }] };
+    const r = convertirLignes([['05/03/2026', 'Vente de médicaments', 3000]], { date: 0, categorie: 1, montant: 2 },
+      { categories: ref.categories, parametres, dejaImportees: new Set() });
+    expect(r.valides[0].repartition).toEqual([{ modeId: 'caisse', montant: 3000 }]);
+  });
+
+  it('reprend une correspondance mémorisée avec les anciennes clés', () => {
+    const modes = parametresParDefaut(2026).modesPaiement;
+    expect(migrerCorrespondance({ date: 0, especes: 1, airtel: 2, banque: 3 }, modes))
+      .toEqual({ date: 0, 'mode:especes': 1, 'mode:airtel': 2, 'mode:banque': 3 });
+    // Un mode supprimé depuis n'est plus proposé : sa colonne est oubliée.
+    expect(migrerCorrespondance({ date: 0, 'mode:moov': 4, 'mode:banque': 5 }, modes)).toEqual({ date: 0, 'mode:banque': 5 });
   });
 });

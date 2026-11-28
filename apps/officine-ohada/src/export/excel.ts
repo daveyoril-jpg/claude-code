@@ -2,7 +2,8 @@ import * as XLSX from 'xlsx';
 import { balance, grandLivre, journal } from '../domain/balance';
 import { categoriesParDefaut } from '../domain/categories';
 import { formaterDate } from '../domain/montant';
-import type { Categorie, Compte, Ecriture } from '../domain/types';
+import { parametresParDefaut } from '../domain/parametres';
+import type { Categorie, Compte, Ecriture, ModePaiement } from '../domain/types';
 
 type Cellule = string | number | boolean | null;
 
@@ -12,11 +13,12 @@ export function versClasseur(feuilles: { nom: string; lignes: Cellule[][] }[]): 
   return XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
 }
 
-const ENTETES_PAIEMENT = ['Montant total', 'Espèces', 'Airtel Money'];
-
 /** Classeur vierge à remplir puis importer ; les en-têtes sont reconnus par devinerCorrespondance. */
-export function modeleSaisie(categories: Categorie[] = categoriesParDefaut()): ArrayBuffer {
-  const base = ['Date', 'Catégorie', 'Libellé', ...ENTETES_PAIEMENT];
+export function modeleSaisie(
+  categories: Categorie[] = categoriesParDefaut(),
+  modes: ModePaiement[] = parametresParDefaut(2000).modesPaiement,
+): ArrayBuffer {
+  const base = ['Date', 'Catégorie', 'Libellé', 'Montant total', ...modes.map((m) => m.libelle)];
   const liste = (types: Categorie['type'][]) => categories.filter((c) => types.includes(c.type));
   return versClasseur([
     { nom: 'Achats', lignes: [[...base, 'Fournisseur']] },

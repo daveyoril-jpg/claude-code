@@ -4,6 +4,7 @@ import { Depot } from '../data/depot';
 import { balance } from '../domain/balance';
 import { devinerCorrespondance } from '../import/correspondance';
 import { lireClasseur } from '../import/lecture';
+import { parametresParDefaut } from '../domain/parametres';
 import { exporterComptabilite, modeleSaisie } from './excel';
 import { exporterSauvegarde, restaurerSauvegarde } from './sauvegarde';
 
@@ -38,9 +39,11 @@ describe('exports Excel', () => {
     const m = lireClasseur(modeleSaisie());
     expect(m.feuilles.map((f) => f.nom)).toEqual(['Achats', 'Ventes du jour', 'Dépenses', 'Catégories']);
     expect(devinerCorrespondance(m.feuilles[1].entetes)).toMatchObject({
-      date: 0, montant: expect.any(Number), especes: expect.any(Number), airtel: expect.any(Number),
+      date: 0, montant: expect.any(Number), 'mode:especes': expect.any(Number), 'mode:airtel': expect.any(Number), 'mode:banque': expect.any(Number),
     });
-    expect(devinerCorrespondance(m.feuilles[0].entetes)).toMatchObject({ categorie: 1, libelle: 2, fournisseur: 6 });
+    expect(devinerCorrespondance(m.feuilles[0].entetes)).toMatchObject({ categorie: 1, libelle: 2, fournisseur: 7 });
+    const moov = [...parametresParDefaut(2026).modesPaiement, { id: 'moov_money', libelle: 'Moov Money', compte: '5522' }];
+    expect(lireClasseur(modeleSaisie(undefined, moov)).feuilles[1].entetes).toContain('Moov Money');
     expect(m.feuilles[3].lignes.length).toBeGreaterThan(0);
   });
 
