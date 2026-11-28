@@ -25,6 +25,13 @@ describe('Depot', () => {
     expect(await d.dateCloture()).toBeNull();
   });
 
+  it('mémorise des valeurs arbitraires dans meta', async () => {
+    const d = await Depot.ouvrir(nouveau());
+    expect(await d.lireMeta('correspondance:a|b')).toBeUndefined();
+    await d.ecrireMeta('correspondance:a|b', { date: 0, montant: 1 });
+    expect(await d.lireMeta('correspondance:a|b')).toEqual({ date: 0, montant: 1 });
+  });
+
   it('ajoute, modifie, supprime avec une écriture par opération', async () => {
     const d = await Depot.ouvrir(nouveau());
     const op = await d.ajouterOperation(venteDuJour);

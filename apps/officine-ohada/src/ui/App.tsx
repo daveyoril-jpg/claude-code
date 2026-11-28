@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { Accueil } from './Accueil';
 import { Operations } from './Operations';
 import { Saisir } from './Saisir';
+import { Importer } from './Importer';
 import { Navigation, ROUTES, useRoute } from './navigation';
 import './styles.css';
 
@@ -17,6 +18,7 @@ export function App() {
     chemin === '/' ? <Accueil />
     : chemin === '/saisir' ? <Saisir />
     : chemin === '/operations' ? <Operations />
+    : chemin === '/importer' ? <Importer />
     : <EnConstruction titre={route.titre} />;
   return (
     <div className="coque">

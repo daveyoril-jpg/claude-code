@@ -40,6 +40,14 @@ export class Depot {
   categories(): Promise<Categorie[]> { return this.db.categories.toArray(); }
   async enregistrerCategorie(c: Categorie): Promise<void> { await this.db.categories.put(c); }
 
+  async lireMeta<T>(cle: string): Promise<T | undefined> {
+    return (await this.db.meta.get(cle))?.valeur as T | undefined;
+  }
+
+  async ecrireMeta(cle: string, valeur: unknown): Promise<void> {
+    await this.db.meta.put({ cle, valeur });
+  }
+
   async dateCloture(): Promise<string | null> {
     return ((await this.db.meta.get(CLE_CLOTURE))?.valeur as string | undefined) ?? null;
   }
