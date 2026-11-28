@@ -73,3 +73,43 @@ h2 { font-size: 1rem; margin: 0; font-weight: 600; color: var(--texte-doux); }
   .navigation a { flex: none; flex-direction: row; justify-content: flex-start; gap: 0.75rem; padding: 0 1.25rem; min-height: 48px; font-size: 1rem; }
   .grille { grid-template-columns: repeat(4, 1fr); }
 }
+
+/* Saisie et opérations */
+.gros-boutons { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; margin-bottom: 1rem; }
+.bouton { border: 0; font: inherit; font-weight: 600; cursor: pointer; }
+.bouton.gros { min-height: 72px; font-size: 1.05rem; }
+.bouton.gros.actif { background: var(--vert-fonce); outline: 3px solid var(--vert); outline-offset: 2px; }
+.bouton.secondaire { background: var(--carte); color: var(--vert-fonce); border: 1px solid var(--vert); }
+.bouton.danger { background: #b3261e; }
+.bouton:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.formulaire { display: flex; flex-direction: column; gap: 0.75rem; }
+.champ { display: flex; flex-direction: column; gap: 0.25rem; border: 0; padding: 0; margin: 0; min-width: 0; }
+.champ > span, .champ > legend { font-size: 0.9rem; color: var(--texte-doux); padding: 0; }
+.champ input, .champ select {
+  min-height: 44px; padding: 0 0.6rem; font: inherit; width: 100%;
+  border: 1px solid var(--bordure); border-radius: 8px; background: #fff; color: var(--texte);
+}
+.champ.choix { flex-direction: row; flex-wrap: wrap; gap: 1.25rem; }
+.champ.choix legend { width: 100%; }
+.champ.choix label { display: inline-flex; align-items: center; gap: 0.5rem; min-height: 44px; }
+.champ.choix input { width: 24px; min-height: 24px; }
+fieldset.champ { gap: 0.5rem; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+.erreur { color: #b3261e; font-weight: 600; margin: 0; }
+.succes { color: var(--vert-fonce); font-weight: 600; margin: 0 0 1rem; }
+.cloture { color: var(--texte-doux); font-style: italic; }
+
+.filtres { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; margin-bottom: 1rem; }
+.filtres .champ:last-child { grid-column: 1 / -1; }
+.operations { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.75rem; }
+.operation-tete { display: flex; justify-content: space-between; gap: 0.5rem; }
+.operation-tete .montant { margin: 0; }
+.operation-libelle { margin: 0.25rem 0 0; overflow-wrap: anywhere; }
+.operation-detail { margin: 0 0 0.5rem; color: var(--texte-doux); font-size: 0.9rem; }
+
+@media (min-width: 768px) {
+  .gros-boutons { grid-template-columns: repeat(4, 1fr); }
+  .filtres { grid-template-columns: repeat(3, 1fr); }
+  .filtres .champ:last-child { grid-column: auto; }
+}

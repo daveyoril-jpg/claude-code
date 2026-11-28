@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react';
 import { Accueil } from './Accueil';
+import { Operations } from './Operations';
+import { Saisir } from './Saisir';
 import { Navigation, ROUTES, useRoute } from './navigation';
 import './styles.css';
 
@@ -11,7 +13,11 @@ export function EnConstruction({ titre }: { titre: string }) {
 export function App() {
   const chemin = useRoute();
   const route = ROUTES.find((r) => r.chemin === chemin)!;
-  const contenu: ReactNode = chemin === '/' ? <Accueil /> : <EnConstruction titre={route.titre} />;
+  const contenu: ReactNode =
+    chemin === '/' ? <Accueil />
+    : chemin === '/saisir' ? <Saisir />
+    : chemin === '/operations' ? <Operations />
+    : <EnConstruction titre={route.titre} />;
   return (
     <div className="coque">
       <Navigation chemin={chemin} />
