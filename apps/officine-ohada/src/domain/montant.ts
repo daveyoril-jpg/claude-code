@@ -1,7 +1,7 @@
 /** Montant en francs CFA (XAF), toujours un entier. */
 export type Montant = number;
 
-const NBSP = ' ';
+const NBSP = '\u00a0';
 
 export function formaterMontant(m: Montant): string {
   const signe = m < 0 ? '-' : '';
@@ -12,11 +12,11 @@ export function formaterMontant(m: Montant): string {
 /** Lit un montant entier ; refuse les décimales et le texte non numérique. */
 export function lireMontant(texte: string | number): Montant | null {
   if (typeof texte === 'number') return Number.isSafeInteger(texte) ? texte : null;
-  const s = texte
+  let s = texte
     .replace(/FCFA|XAF|F\s*CFA/gi, '')
-    .replace(/[\s  ]/g, '')
-    .replace(/\./g, '');
-  if (!/^-?\d+$/.test(s)) return null;
+    .replace(/[\s\u00a0\u202f]/g, '');
+  if (!/^-?(\d+|\d{1,3}(\.\d{3})+)$/.test(s)) return null;
+  s = s.replace(/\./g, '');
   const n = Number(s);
   return Number.isSafeInteger(n) ? n : null;
 }
@@ -31,7 +31,8 @@ function dateValide(a: number, m: number, j: number): string | null {
 export function lireDate(v: string | number): string | null {
   if (typeof v === 'number') {
     if (!Number.isInteger(v) || v < 1) return null;
-    return new Date(Date.UTC(1899, 11, 30) + v * 86400000).toISOString().slice(0, 10);
+    const d = new Date(Date.UTC(1899, 11, 30) + v * 86400000);
+    return Number.isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10);
   }
   const s = v.trim();
   let m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);

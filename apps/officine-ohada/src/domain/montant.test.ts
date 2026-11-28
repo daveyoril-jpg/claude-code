@@ -8,7 +8,7 @@ describe('montants XAF', () => {
   });
   it('lit les montants', () => {
     expect(lireMontant('1 250 000')).toBe(1250000);
-    expect(lireMontant('1 250 000')).toBe(1250000);
+    expect(lireMontant('1\u00a0250\u00a0000')).toBe(1250000);
     expect(lireMontant('1.250.000')).toBe(1250000);
     expect(lireMontant('1250000 FCFA')).toBe(1250000);
     expect(lireMontant(15000)).toBe(15000);
@@ -16,6 +16,8 @@ describe('montants XAF', () => {
     expect(lireMontant('12,5')).toBeNull();
     expect(lireMontant(12.5)).toBeNull();
     expect(lireMontant('')).toBeNull();
+    expect(lireMontant('1.5')).toBeNull();
+    expect(lireMontant('12.50')).toBeNull();
   });
 });
 
@@ -27,6 +29,7 @@ describe('dates', () => {
     expect(lireDate('2026-03-05')).toBe('2026-03-05');
     expect(lireDate('31/02/2026')).toBeNull();
     expect(lireDate('n/a')).toBeNull();
+    expect(lireDate(1e10)).toBeNull();
   });
   it('formate les dates', () => {
     expect(formaterDate('2026-03-05')).toBe('05/03/2026');
