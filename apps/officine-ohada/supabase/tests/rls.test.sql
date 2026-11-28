@@ -50,6 +50,20 @@ begin
 end
 $$;
 
+-- Envoie `changements` et exige exactement les refus `attendu` (ordre indifférent).
+create function tests.refus_attendu(officine uuid, changements text, attendu text, message text) returns void
+language plpgsql as $$
+declare
+  obtenu jsonb;
+begin
+  obtenu := envoyer_changements(officine, changements::jsonb);
+  if (select jsonb_agg(e order by e::text) from jsonb_array_elements(obtenu) e)
+     is distinct from (select jsonb_agg(e order by e::text) from jsonb_array_elements(attendu::jsonb) e) then
+    raise exception 'ECHEC : % (refus obtenus : %, attendus : %)', message, obtenu, attendu;
+  end if;
+end
+$$;
+
 -- Officine X (partagée par les blocs suivants via un réglage de session).
 create function tests.x() returns uuid language sql stable
 as $$ select current_setting('tests.x')::uuid $$;
@@ -72,13 +86,14 @@ begin
   perform tests.verifier(
     (select role from membres where officine_id = x and user_id = auth.uid()) = 'proprietaire',
     'A est propriétaire de X');
-  perform envoyer_changements(x, '[
+  perform tests.refus_attendu(x, '[
     {"table":"parametres","cle":"officine","maj":"000000000000010-0000-a","donnees":{"nom":"Pharmacie du Centre"}},
-    {"table":"comptes","cle":"571","maj":"000000000000010-0001-a","donnees":{"numero":"571","libelle":"Caisse"}}
-  ]'::jsonb);
+    {"table":"comptes","cle":"571","maj":"000000000000010-0001-a","donnees":{"numero":"571","libelle":"Caisse"}},
+    {"table":"ecritures","cle":"an-1","maj":"000000000000010-0002-a","donnees":{"date":"2026-01-01","operationId":null,"journal":"AN"}}
+  ]', '[]', 'A envoie sans refus');
   perform tests.verifier(
-    (select count(*) from enregistrements where officine_id = x) = 2,
-    'A envoie paramètres et comptes');
+    (select count(*) from enregistrements where officine_id = x) = 3,
+    'A envoie paramètres, comptes et ouverture');
 end
 $$;
 
@@ -173,41 +188,55 @@ begin
     (select role from membres where officine_id = tests.x() and user_id = auth.uid()) = 'saisie',
     'C est saisie');
   perform tests.verifier(
-    (select count(*) from enregistrements where officine_id = tests.x()) = 2,
+    (select count(*) from enregistrements where officine_id = tests.x()) = 3,
     'C lit les enregistrements de X');
-  perform envoyer_changements(tests.x(), '[
+  perform tests.refus_attendu(tests.x(), '[
     {"table":"operations","cle":"op-1","maj":"000000000000030-0000-c","donnees":{"date":"2026-02-10","montant":5000}},
     {"table":"ecritures","cle":"ec-1","maj":"000000000000030-0001-c","donnees":{"date":"2026-02-10","operationId":"op-1"}}
-  ]'::jsonb);
+  ]', '[]', 'C envoie une opération et son écriture sans refus');
   perform tests.verifier(
     (select auteur from enregistrements where officine_id = tests.x() and table_nom = 'operations' and cle = 'op-1')
       = auth.uid(),
     'C envoie une opération et son écriture (auteur enregistré)');
-  perform tests.erreur_attendue(
-    format('select envoyer_changements(%L, %L::jsonb)', tests.x(),
-      '[{"table":"parametres","cle":"officine","maj":"999999999999999-0000-c","donnees":{"nom":"x"}}]'),
-    'role_insuffisant', 'C ne peut pas envoyer de paramètres');
-  perform tests.erreur_attendue(
-    format('select envoyer_changements(%L, %L::jsonb)', tests.x(),
-      '[{"table":"comptes","cle":"571","maj":"999999999999999-0000-c","donnees":{"libelle":"x"}}]'),
-    'role_insuffisant', 'C ne peut pas envoyer de comptes');
-  perform tests.erreur_attendue(
-    format('select envoyer_changements(%L, %L::jsonb)', tests.x(),
-      '[{"table":"categories","cle":"cat-1","maj":"999999999999999-0000-c","donnees":{"nom":"x"}}]'),
-    'role_insuffisant', 'C ne peut pas envoyer de catégories');
-  perform tests.erreur_attendue(
-    format('select envoyer_changements(%L, %L::jsonb)', tests.x(),
-      '[{"table":"meta","cle":"dateCloture","maj":"999999999999999-0000-c","donnees":{"cle":"dateCloture","valeur":"2025-12-31"}}]'),
-    'role_insuffisant', 'C ne peut pas changer la date de clôture');
-  -- Un lot est tout ou rien.
-  perform tests.erreur_attendue(
-    format('select envoyer_changements(%L, %L::jsonb)', tests.x(),
-      '[{"table":"operations","cle":"op-lot","maj":"000000000000031-0000-c","donnees":{"date":"2026-05-01"}},
-        {"table":"comptes","cle":"571","maj":"999999999999999-0000-c","donnees":{"libelle":"x"}}]'),
-    'role_insuffisant', 'lot contenant un changement interdit');
+  perform tests.refus_attendu(tests.x(),
+    '[{"table":"parametres","cle":"officine","maj":"999999999999999-0000-c","donnees":{"nom":"x"}}]',
+    '[{"table":"parametres","cle":"officine","motif":"role_insuffisant"}]', 'C ne peut pas envoyer de paramètres');
+  perform tests.refus_attendu(tests.x(),
+    '[{"table":"comptes","cle":"571","maj":"999999999999999-0000-c","donnees":{"libelle":"x"}}]',
+    '[{"table":"comptes","cle":"571","motif":"role_insuffisant"}]', 'C ne peut pas envoyer de comptes');
+  perform tests.refus_attendu(tests.x(),
+    '[{"table":"categories","cle":"cat-1","maj":"999999999999999-0000-c","donnees":{"nom":"x"}}]',
+    '[{"table":"categories","cle":"cat-1","motif":"role_insuffisant"}]', 'C ne peut pas envoyer de catégories');
+  perform tests.refus_attendu(tests.x(),
+    '[{"table":"meta","cle":"dateCloture","maj":"999999999999999-0000-c","donnees":{"cle":"dateCloture","valeur":"2025-12-31"}}]',
+    '[{"table":"meta","cle":"dateCloture","motif":"role_insuffisant"}]', 'C ne peut pas changer la date de clôture');
+  -- Les changements acceptés d'un lot sont écrits, les refusés ne le sont pas.
+  perform tests.refus_attendu(tests.x(),
+    '[{"table":"operations","cle":"op-lot","maj":"000000000000031-0000-c","donnees":{"date":"2026-05-01"}},
+      {"table":"comptes","cle":"571","maj":"999999999999999-0000-c","donnees":{"libelle":"x"}}]',
+    '[{"table":"comptes","cle":"571","motif":"role_insuffisant"}]', 'lot contenant un changement interdit');
   perform tests.verifier(
-    not exists (select 1 from enregistrements where cle = 'op-lot'),
-    'rien n''est écrit d''un lot refusé');
+    exists (select 1 from enregistrements where cle = 'op-lot')
+      and (select donnees->>'libelle' from enregistrements
+            where officine_id = tests.x() and table_nom = 'comptes' and cle = '571') = 'Caisse',
+    'le changement accepté est écrit, le refusé ne l''est pas');
+  -- La saisie ne crée ni ne supprime d'écriture sans opération (bilan d'ouverture).
+  perform tests.refus_attendu(tests.x(),
+    '[{"table":"ecritures","cle":"ouverture","maj":"000000000000032-0000-c","donnees":{"date":"2026-01-01","operationId":null,"journal":"AN"}},
+      {"table":"ecritures","cle":"ec-sans-op","maj":"000000000000032-0000-c","donnees":{"date":"2026-01-01","journal":"AN"}}]',
+    '[{"table":"ecritures","cle":"ouverture","motif":"role_insuffisant"},
+      {"table":"ecritures","cle":"ec-sans-op","motif":"role_insuffisant"}]',
+    'C ne crée pas d''écriture d''ouverture');
+  perform tests.refus_attendu(tests.x(),
+    '[{"table":"ecritures","cle":"an-1","maj":"000000000000032-0001-c","donnees":null}]',
+    '[{"table":"ecritures","cle":"an-1","motif":"role_insuffisant"}]', 'C ne supprime pas l''écriture d''ouverture');
+  perform tests.refus_attendu(tests.x(),
+    '[{"table":"ecritures","cle":"ec-inconnue","maj":"999999999999999-0000-c","donnees":null}]',
+    '[]', 'supprimer une écriture inconnue est sans effet');
+  perform tests.verifier(
+    (select donnees is not null from enregistrements where officine_id = tests.x() and cle = 'an-1')
+      and not exists (select 1 from enregistrements where cle in ('ouverture', 'ec-sans-op', 'ec-inconnue')),
+    'rien n''est écrit des écritures refusées à la saisie');
 end
 $$;
 
@@ -313,14 +342,34 @@ begin
     (select count(*) from enregistrements where cle = 'op-2') = 1,
     'les clés sont propres à chaque officine');
 
-  perform tests.erreur_attendue(
-    format('select envoyer_changements(%L, %L::jsonb)', tests.x(),
-      '[{"table":"inconnue","cle":"k","maj":"000000000000050-0005-a","donnees":{}}]'),
-    'changement_invalide', 'table inconnue refusée');
-  perform tests.erreur_attendue(
-    format('select envoyer_changements(%L, %L::jsonb)', tests.x(),
-      '[{"table":"operations","cle":"k","donnees":{}}]'),
-    'changement_invalide', 'maj manquant refusé');
+  perform tests.refus_attendu(tests.x(),
+    '[{"table":"inconnue","cle":"k","maj":"000000000000050-0005-a","donnees":{}}]',
+    '[{"table":"inconnue","cle":"k","motif":"changement_invalide"}]', 'table inconnue refusée');
+  perform tests.refus_attendu(tests.x(),
+    '[{"table":"operations","cle":"k","donnees":{"date":"2026-04-20"}}]',
+    '[{"table":"operations","cle":"k","motif":"changement_invalide"}]', 'maj manquant refusé');
+  -- Format de maj : ms(15)-compteur(4)-appareil.
+  perform tests.refus_attendu(tests.x(),
+    '[{"table":"operations","cle":"k1","maj":"zzz","donnees":{"date":"2026-04-20"}},
+      {"table":"operations","cle":"k2","maj":"000000000000050-0005","donnees":{"date":"2026-04-20"}},
+      {"table":"operations","cle":"k3","maj":"00000000000050-0005-a","donnees":{"date":"2026-04-20"}},
+      {"table":"operations","cle":"k4","maj":"999999999999999-99999-a","donnees":{"date":"2026-04-20"}},
+      {"table":"operations","cle":"k5","maj":"000000000000050-0005-a","donnees":{"date":"2026-04-20"}}]',
+    '[{"table":"operations","cle":"k1","motif":"changement_invalide"},
+      {"table":"operations","cle":"k2","motif":"changement_invalide"},
+      {"table":"operations","cle":"k3","motif":"changement_invalide"},
+      {"table":"operations","cle":"k4","motif":"changement_invalide"}]',
+    'maj mal formé refusé');
+  perform tests.verifier(
+    not exists (select 1 from enregistrements where cle in ('k', 'k1', 'k2', 'k3', 'k4'))
+      and exists (select 1 from enregistrements where cle = 'k5'),
+    'seul le maj bien formé est écrit');
+
+  -- Opération ouverte dont l'écriture est datée avant la future clôture (section 8).
+  perform tests.refus_attendu(tests.x(), '[
+    {"table":"operations","cle":"op-8","maj":"000000000000050-0006-a","donnees":{"date":"2026-04-05"}},
+    {"table":"ecritures","cle":"ec-8","maj":"000000000000050-0006-a","donnees":{"date":"2026-03-05","operationId":"op-8"}}
+  ]', '[]', 'A envoie op-8 et ec-8');
 end
 $$;
 
@@ -328,46 +377,62 @@ $$;
 :en_A
 do $$
 begin
-  perform envoyer_changements(tests.x(), '[
+  perform tests.refus_attendu(tests.x(), '[
     {"table":"meta","cle":"dateCloture","maj":"000000000000060-0000-a","donnees":{"cle":"dateCloture","valeur":"2026-03-31","maj":"000000000000060-0000-a"}}
-  ]'::jsonb);
+  ]', '[]', 'A clôture au 31/03');
 end
 $$;
 
 :en_C
 do $$
 begin
-  perform tests.erreur_attendue(
-    format('select envoyer_changements(%L, %L::jsonb)', tests.x(),
-      '[{"table":"operations","cle":"op-3","maj":"000000000000061-0000-c","donnees":{"date":"2026-03-31"}}]'),
-    'periode_cloturee', 'opération datée du jour de clôture');
-  perform tests.erreur_attendue(
-    format('select envoyer_changements(%L, %L::jsonb)', tests.x(),
-      '[{"table":"operations","cle":"op-3","maj":"000000000000061-0000-c","donnees":{"date":"2026-01-15"}}]'),
-    'periode_cloturee', 'opération antérieure à la clôture');
-  perform tests.erreur_attendue(
-    format('select envoyer_changements(%L, %L::jsonb)', tests.x(),
-      '[{"table":"ecritures","cle":"ec-3","maj":"000000000000061-0000-c","donnees":{"date":"2026-03-01","operationId":"op-3"}}]'),
-    'periode_cloturee', 'écriture antérieure à la clôture');
-  perform tests.erreur_attendue(
-    format('select envoyer_changements(%L, %L::jsonb)', tests.x(),
-      '[{"table":"operations","cle":"op-1","maj":"000000000000061-0000-c","donnees":{"date":"2026-04-10","montant":5000}}]'),
-    'periode_cloturee', 'déplacer hors de la période close une opération clôturée');
-  perform tests.erreur_attendue(
-    format('select envoyer_changements(%L, %L::jsonb)', tests.x(),
-      '[{"table":"ecritures","cle":"ec-1","maj":"000000000000061-0000-c","donnees":null}]'),
-    'periode_cloturee', 'supprimer une écriture clôturée');
-  perform envoyer_changements(tests.x(), '[
+  perform tests.refus_attendu(tests.x(),
+    '[{"table":"operations","cle":"op-3","maj":"000000000000061-0000-c","donnees":{"date":"2026-03-31"}}]',
+    '[{"table":"operations","cle":"op-3","motif":"periode_cloturee"}]', 'opération datée du jour de clôture');
+  perform tests.refus_attendu(tests.x(),
+    '[{"table":"operations","cle":"op-3","maj":"000000000000061-0000-c","donnees":{"date":"2026-01-15"}}]',
+    '[{"table":"operations","cle":"op-3","motif":"periode_cloturee"}]', 'opération antérieure à la clôture');
+  perform tests.refus_attendu(tests.x(),
+    '[{"table":"ecritures","cle":"ec-3","maj":"000000000000061-0000-c","donnees":{"date":"2026-03-01","operationId":"op-3"}}]',
+    '[{"table":"ecritures","cle":"ec-3","motif":"periode_cloturee"}]', 'écriture antérieure à la clôture');
+  perform tests.refus_attendu(tests.x(),
+    '[{"table":"operations","cle":"op-1","maj":"000000000000061-0000-c","donnees":{"date":"2026-04-10","montant":5000}}]',
+    '[{"table":"operations","cle":"op-1","motif":"periode_cloturee"}]', 'déplacer hors de la période close une opération clôturée');
+  perform tests.refus_attendu(tests.x(),
+    '[{"table":"ecritures","cle":"ec-1","maj":"000000000000061-0000-c","donnees":null}]',
+    '[{"table":"ecritures","cle":"ec-1","motif":"periode_cloturee"}]', 'supprimer une écriture clôturée');
+  -- Une opération et ses écritures sont refusées ensemble.
+  perform tests.refus_attendu(tests.x(), '[
+    {"table":"operations","cle":"op-7","maj":"000000000000061-0001-c","donnees":{"date":"2026-04-10"}},
+    {"table":"ecritures","cle":"ec-7","maj":"000000000000061-0001-c","donnees":{"date":"2026-03-15","operationId":"op-7"}},
     {"table":"operations","cle":"op-4","maj":"000000000000061-0000-c","donnees":{"date":"2026-04-01"}},
     {"table":"ecritures","cle":"ec-4","maj":"000000000000061-0001-c","donnees":{"date":"2026-04-01","operationId":"op-4"}}
-  ]'::jsonb);
+  ]', '[{"table":"operations","cle":"op-7","motif":"periode_cloturee"},
+        {"table":"ecritures","cle":"ec-7","motif":"periode_cloturee"}]',
+    'une écriture refusée entraîne son opération');
+  perform tests.verifier(
+    not exists (select 1 from enregistrements where cle in ('op-3', 'ec-3', 'op-7', 'ec-7'))
+      and (select donnees->>'date' from enregistrements where officine_id = tests.x() and cle = 'op-1') = '2026-02-10'
+      and (select donnees is not null from enregistrements where officine_id = tests.x() and cle = 'ec-1'),
+    'rien n''est écrit des changements refusés');
   perform tests.verifier(
     (select count(*) from enregistrements where officine_id = tests.x() and cle in ('op-4', 'ec-4')) = 2,
-    'une opération après la clôture est acceptée');
-  -- Une version périmée d'une opération clôturée est ignorée, sans erreur ni écriture.
-  perform envoyer_changements(tests.x(), '[
-    {"table":"operations","cle":"op-1","maj":"000000000000001-0000-c","donnees":{"date":"2026-02-11"}}
-  ]'::jsonb);
+    'une opération après la clôture est acceptée dans le même lot');
+  -- Suppression : l'écriture stockée (clôturée) rattache la suppression à son opération.
+  perform tests.refus_attendu(tests.x(), '[
+    {"table":"operations","cle":"op-8","maj":"000000000000061-0002-c","donnees":null},
+    {"table":"ecritures","cle":"ec-8","maj":"000000000000061-0002-c","donnees":null}
+  ]', '[{"table":"operations","cle":"op-8","motif":"periode_cloturee"},
+        {"table":"ecritures","cle":"ec-8","motif":"periode_cloturee"}]',
+    'supprimer une opération dont l''écriture est clôturée');
+  perform tests.verifier(
+    (select bool_and(donnees is not null) from enregistrements
+      where officine_id = tests.x() and cle in ('op-8', 'ec-8')),
+    'op-8 et ec-8 restent');
+  -- Une version périmée d'une opération clôturée est ignorée, sans refus ni écriture.
+  perform tests.refus_attendu(tests.x(),
+    '[{"table":"operations","cle":"op-1","maj":"000000000000001-0000-c","donnees":{"date":"2026-02-11"}}]',
+    '[]', 'version périmée sans refus');
   perform tests.verifier(
     (select donnees->>'date' from enregistrements where officine_id = tests.x() and cle = 'op-1') = '2026-02-10',
     'version périmée ignorée');
@@ -376,52 +441,71 @@ $$;
 
 :en_A
 do $$
+declare
+  seq_cloture bigint;
 begin
-  perform tests.erreur_attendue(
-    format('select envoyer_changements(%L, %L::jsonb)', tests.x(),
-      '[{"table":"operations","cle":"op-5","maj":"000000000000070-0000-a","donnees":{"date":"2026-03-30"}}]'),
-    'periode_cloturee', 'la clôture s''impose aussi au propriétaire');
+  perform tests.refus_attendu(tests.x(),
+    '[{"table":"operations","cle":"op-5","maj":"000000000000070-0000-a","donnees":{"date":"2026-03-30"}}]',
+    '[{"table":"operations","cle":"op-5","motif":"periode_cloturee"}]', 'la clôture s''impose aussi au propriétaire');
   -- Un lot qui fait avancer la clôture est jugé selon la clôture stockée avant lui.
-  perform envoyer_changements(tests.x(), '[
+  perform tests.refus_attendu(tests.x(), '[
     {"table":"operations","cle":"op-6","maj":"000000000000070-0000-a","donnees":{"date":"2026-04-15"}},
     {"table":"meta","cle":"dateCloture","maj":"000000000000070-0001-a","donnees":{"cle":"dateCloture","valeur":"2026-04-30","maj":"000000000000070-0001-a"}}
-  ]'::jsonb);
-  perform tests.erreur_attendue(
-    format('select envoyer_changements(%L, %L::jsonb)', tests.x(),
-      '[{"table":"operations","cle":"op-6","maj":"000000000000071-0000-a","donnees":{"date":"2026-05-02"}}]'),
-    'periode_cloturee', 'la nouvelle clôture s''applique aux lots suivants');
+  ]', '[]', 'A clôture au 30/04');
+  perform tests.refus_attendu(tests.x(),
+    '[{"table":"operations","cle":"op-6","maj":"000000000000071-0000-a","donnees":{"date":"2026-05-02"}}]',
+    '[{"table":"operations","cle":"op-6","motif":"periode_cloturee"}]', 'la nouvelle clôture s''applique aux lots suivants');
 
-  -- Une date absente ou mal formée ne contourne pas la clôture : lot refusé en entier.
-  perform tests.erreur_attendue(
-    format('select envoyer_changements(%L, %L::jsonb)', tests.x(),
-      '[{"table":"operations","cle":"op-d1","maj":"000000000000072-0000-a","donnees":{"montant":1}}]'),
-    'changement_invalide', 'opération sans date');
-  perform tests.erreur_attendue(
-    format('select envoyer_changements(%L, %L::jsonb)', tests.x(),
-      '[{"table":"operations","cle":"op-d2","maj":"000000000000072-0000-a","donnees":{"date":"2026-3-05"}}]'),
-    'changement_invalide', 'opération à date non ISO');
-  perform tests.erreur_attendue(
-    format('select envoyer_changements(%L, %L::jsonb)', tests.x(),
-      '[{"table":"operations","cle":"op-d3","maj":"000000000000072-0000-a","donnees":{"date":"2026-02-30"}}]'),
-    'changement_invalide', 'opération à date inexistante');
-  perform tests.erreur_attendue(
-    format('select envoyer_changements(%L, %L::jsonb)', tests.x(),
-      '[{"table":"operations","cle":"op-d4","maj":"000000000000072-0000-a","donnees":{"date":20260505}}]'),
-    'changement_invalide', 'opération à date numérique');
-  perform tests.erreur_attendue(
-    format('select envoyer_changements(%L, %L::jsonb)', tests.x(),
-      '[{"table":"operations","cle":"op-d5","maj":"000000000000072-0000-a","donnees":{"date":"2026-06-01"}},
-        {"table":"ecritures","cle":"ec-d5","maj":"000000000000072-0001-a","donnees":{"operationId":"op-d5"}}]'),
-    'changement_invalide', 'écriture sans date');
-  perform tests.erreur_attendue(
-    format('select envoyer_changements(%L, %L::jsonb)', tests.x(),
-      '[{"table":"meta","cle":"dateCloture","maj":"000000000000072-0000-a","donnees":{"cle":"dateCloture","valeur":"31/05/2026"}}]'),
-    'changement_invalide', 'date de clôture mal formée');
+  -- Une date absente ou mal formée ne contourne pas la clôture : changement refusé.
+  perform tests.refus_attendu(tests.x(), '[
+    {"table":"operations","cle":"op-d1","maj":"000000000000072-0000-a","donnees":{"montant":1}},
+    {"table":"operations","cle":"op-d2","maj":"000000000000072-0000-a","donnees":{"date":"2026-3-05"}},
+    {"table":"operations","cle":"op-d3","maj":"000000000000072-0000-a","donnees":{"date":"2026-02-30"}},
+    {"table":"operations","cle":"op-d4","maj":"000000000000072-0000-a","donnees":{"date":20260505}}
+  ]', '[{"table":"operations","cle":"op-d1","motif":"changement_invalide"},
+        {"table":"operations","cle":"op-d2","motif":"changement_invalide"},
+        {"table":"operations","cle":"op-d3","motif":"changement_invalide"},
+        {"table":"operations","cle":"op-d4","motif":"changement_invalide"}]',
+    'opérations sans date valide');
+  perform tests.refus_attendu(tests.x(), '[
+    {"table":"operations","cle":"op-d5","maj":"000000000000072-0000-a","donnees":{"date":"2026-06-01"}},
+    {"table":"ecritures","cle":"ec-d5","maj":"000000000000072-0001-a","donnees":{"operationId":"op-d5"}}
+  ]', '[{"table":"operations","cle":"op-d5","motif":"changement_invalide"},
+        {"table":"ecritures","cle":"ec-d5","motif":"changement_invalide"}]',
+    'écriture sans date : son opération est refusée avec elle');
+
+  -- La clôture ne recule jamais et ne s'efface pas.
+  perform tests.refus_attendu(tests.x(), '[
+    {"table":"meta","cle":"dateCloture","maj":"000000000000072-0000-a","donnees":{"cle":"dateCloture","valeur":"31/05/2026"}}
+  ]', '[{"table":"meta","cle":"dateCloture","motif":"changement_invalide"}]', 'date de clôture mal formée');
+  perform tests.refus_attendu(tests.x(), '[
+    {"table":"meta","cle":"dateCloture","maj":"000000000000072-0001-a","donnees":{"cle":"dateCloture","valeur":"2026-04-15"}}
+  ]', '[{"table":"meta","cle":"dateCloture","motif":"changement_invalide"}]', 'clôture plus ancienne refusée');
+  perform tests.refus_attendu(tests.x(), '[
+    {"table":"meta","cle":"dateCloture","maj":"000000000000072-0002-a","donnees":null}
+  ]', '[{"table":"meta","cle":"dateCloture","motif":"changement_invalide"}]', 'clôture effacée refusée');
   perform tests.verifier(
     not exists (select 1 from enregistrements where cle like '%-d_')
       and (select donnees->>'valeur' from enregistrements
             where officine_id = tests.x() and table_nom = 'meta' and cle = 'dateCloture') = '2026-04-30',
-    'rien n''est écrit des lots à date invalide');
+    'rien n''est écrit des changements invalides');
+  perform tests.refus_attendu(tests.x(), '[
+    {"table":"meta","cle":"dateCloture","maj":"000000000000072-0003-a","donnees":{"cle":"dateCloture","valeur":"2026-04-30"}}
+  ]', '[]', 'clôture égale acceptée');
+  perform tests.verifier(
+    (select maj from enregistrements where officine_id = tests.x() and table_nom = 'meta' and cle = 'dateCloture')
+      = '000000000000072-0003-a',
+    'clôture égale enregistrée');
+  -- Deux appareils clôturent hors ligne : la date la plus tardive l'emporte, même à maj plus ancien.
+  select seq into seq_cloture from enregistrements where officine_id = tests.x() and table_nom = 'meta' and cle = 'dateCloture';
+  perform tests.refus_attendu(tests.x(), '[
+    {"table":"meta","cle":"dateCloture","maj":"000000000000065-0000-b","donnees":{"cle":"dateCloture","valeur":"2026-05-31","maj":"000000000000065-0000-b"}}
+  ]', '[]', 'clôture plus tardive à maj plus ancien acceptée');
+  perform tests.verifier(
+    (select donnees->>'valeur' = '2026-05-31' and maj = '000000000000072-0003-a'
+            and donnees->>'maj' = '000000000000072-0003-a' and seq > seq_cloture
+       from enregistrements where officine_id = tests.x() and table_nom = 'meta' and cle = 'dateCloture'),
+    'la clôture la plus tardive garde le plus grand maj et reçoit un seq');
   -- La clôture de X ne concerne pas Y.
 end
 $$;
@@ -481,8 +565,8 @@ begin
      where officine_id = tests.x() and seq > 0 order by seq limit 100
   ) r;
   perform tests.verifier(
-    seqs = (select array_agg(s order by s) from unnest(seqs) s) and cardinality(seqs) = 9,
-    'la lecture par seq renvoie les 9 enregistrements de X dans l''ordre');
+    seqs = (select array_agg(s order by s) from unnest(seqs) s) and cardinality(seqs) = 14,
+    'la lecture par seq renvoie les 14 enregistrements de X dans l''ordre');
 end
 $$;
 

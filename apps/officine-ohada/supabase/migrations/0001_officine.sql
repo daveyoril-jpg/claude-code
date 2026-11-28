@@ -4,7 +4,8 @@
 -- non-membre. Les clients ne font que lire (RLS) ; toute écriture passe par les
 -- fonctions `security definer` ci-dessous, qui vérifient l'appartenance et le
 -- rôle. Erreurs levées (préfixe du message) : acces_refuse, role_insuffisant,
--- periode_cloturee, invitation_invalide, changement_invalide.
+-- invitation_invalide, changement_invalide. envoyer_changements renvoie ses
+-- refus par changement (role_insuffisant, periode_cloturee, changement_invalide).
 -- Dans ces fonctions, les fonctions système sont qualifiées (pg_catalog.).
 -- Les fonctions security definer fixent search_path = public, pg_temp : pg_temp
 -- en dernier, sinon une table temporaire de l'appelant masquerait nos tables.
@@ -211,11 +212,20 @@ begin
 end
 $$;
 
--- Applique un lot de changements {table, cle, maj, donnees|null}, tout ou rien.
+-- Applique un lot de changements {table, cle, maj, donnees|null} et renvoie les
+-- refus, un tableau [{table, cle, motif}] (vide si tout est accepté). Les
+-- changements acceptés sont écrits, les refusés ne le sont pas. Motifs :
+-- changement_invalide, role_insuffisant, periode_cloturee. Un non-membre ou un
+-- lot qui n'est pas un tableau lève une erreur (rien n'est écrit).
 -- Règle : un changement ne remplace la version stockée que si son maj est
--- strictement supérieur (ordre de chaîne) ; sinon il est ignoré sans erreur.
+-- strictement supérieur (ordre de chaîne) ; sinon il est ignoré sans refus.
+-- Exception : la clôture (meta dateCloture) ne recule jamais ; une date plus
+-- tardive l'emporte même à maj plus ancien (elle garde alors le maj stocké).
+-- Groupe : une opération et les écritures du lot qui lui sont rattachées
+-- (donnees->>'operationId', ou pour une suppression celui de l'écriture
+-- stockée) sont acceptées ou refusées ensemble, avec le même motif.
 -- Chaque version acceptée, suppression comprise (donnees null), reçoit un seq.
-create function public.envoyer_changements(officine uuid, changements jsonb) returns void
+create function public.envoyer_changements(officine uuid, changements jsonb) returns jsonb
 language plpgsql security definer
 set search_path = public, pg_temp
 as $$
@@ -223,12 +233,24 @@ declare
   appelant uuid := auth.uid();
   role_membre text;
   date_cloture text;
+  nb int;
+  i int;
   changement jsonb;
   t text;
   k text;
   m text;
   d jsonb;
+  motif text;
+  ignore boolean;
+  existe boolean;
   stocke enregistrements%rowtype;
+  -- Par changement (indice 1..nb) : motif de refus, groupe, à écrire, maj retenu.
+  motifs text[] := '{}';
+  groupes text[] := '{}';
+  a_ecrire boolean[] := '{}';
+  majs text[] := '{}';
+  groupes_refuses jsonb := '{}';
+  refus jsonb := '[]';
 begin
   role_membre := prive.role_appelant(envoyer_changements.officine);
   if appelant is null or role_membre is null then
@@ -248,7 +270,10 @@ begin
    where e.officine_id = envoyer_changements.officine
      and e.table_nom = 'meta' and e.cle = 'dateCloture';
 
-  for changement in select value from pg_catalog.jsonb_array_elements(changements) loop
+  -- 1. Décision pour chaque changement, sans rien écrire.
+  nb := pg_catalog.jsonb_array_length(changements);
+  for i in 1 .. nb loop
+    changement := changements->(i - 1);
     t := changement->>'table';
     k := changement->>'cle';
     m := changement->>'maj';
@@ -256,41 +281,118 @@ begin
     if pg_catalog.jsonb_typeof(d) = 'null' then
       d := null;
     end if;
+    motif := null;
+    ignore := false;
+    existe := false;
+    stocke := null;
+
     if t is null or t not in ('parametres', 'comptes', 'categories', 'operations', 'ecritures', 'meta')
-       or k is null or m is null or m = '' then
-      raise exception 'changement_invalide: %', changement;
-    end if;
-    if role_membre = 'saisie' and t not in ('operations', 'ecritures') then
-      raise exception 'role_insuffisant: la saisie ne modifie que les opérations et écritures (%)', t;
-    end if;
-    -- Une date absente ou mal formée contournerait la clôture : lot refusé.
-    if d is not null and t in ('operations', 'ecritures')
-       and not prive.date_iso_valide(d->>'date') then
-      raise exception 'changement_invalide: % % sans date AAAA-MM-JJ valide', t, k;
-    end if;
-    if d is not null and t = 'meta' and k = 'dateCloture'
-       and not prive.date_iso_valide(d->>'valeur') then
-      raise exception 'changement_invalide: dateCloture sans date AAAA-MM-JJ valide';
+       or k is null or m is null or m !~ '^[0-9]{15}-[0-9]{4}-.+$' then
+      motif := 'changement_invalide';
+    else
+      select * into stocke from enregistrements e
+       where e.officine_id = envoyer_changements.officine and e.table_nom = t and e.cle = k;
+      existe := found;
     end if;
 
-    select * into stocke from enregistrements e
-     where e.officine_id = envoyer_changements.officine and e.table_nom = t and e.cle = k;
-    if found and m collate "C" <= stocke.maj collate "C" then
-      continue; -- version plus ancienne ou égale : ignorée
-    end if;
+    groupes[i] := case
+      when t = 'operations' then k
+      when t = 'ecritures' and d is null then stocke.donnees->>'operationId'
+      when t = 'ecritures' then d->>'operationId'
+    end;
+    majs[i] := m;
 
-    if t in ('operations', 'ecritures') and date_cloture is not null then
-      if (found and (stocke.donnees->>'date') collate "C" <= date_cloture collate "C")
-         or (d->>'date') collate "C" <= date_cloture collate "C" then
-        raise exception 'periode_cloturee: % % dans la période close au %', t, k, date_cloture;
+    if motif is null and role_membre = 'saisie' then
+      if t not in ('operations', 'ecritures') then
+        motif := 'role_insuffisant';
+      elsif t = 'ecritures' and d is not null and d->>'operationId' is null then
+        motif := 'role_insuffisant'; -- écriture sans opération (bilan d'ouverture)
+      elsif t = 'ecritures' and d is null then
+        if not existe then
+          ignore := true; -- rien à supprimer : sans effet
+        elsif stocke.donnees->>'operationId' is null then
+          motif := 'role_insuffisant';
+        end if;
       end if;
     end if;
 
-    insert into enregistrements (officine_id, table_nom, cle, maj, donnees, seq, auteur)
-    values (envoyer_changements.officine, t, k, m, d, pg_catalog.nextval('public.enregistrements_seq'), appelant)
-    on conflict (officine_id, table_nom, cle) do update
-      set maj = excluded.maj, donnees = excluded.donnees, seq = excluded.seq, auteur = excluded.auteur;
+    -- Une date absente ou mal formée contournerait la clôture.
+    if motif is null and d is not null and t in ('operations', 'ecritures')
+       and not prive.date_iso_valide(d->>'date') then
+      motif := 'changement_invalide';
+    end if;
+    if motif is null and t = 'meta' and k = 'dateCloture'
+       and (d is null or not prive.date_iso_valide(d->>'valeur')) then
+      motif := 'changement_invalide';
+    end if;
+
+    if motif is null and not ignore then
+      if t = 'meta' and k = 'dateCloture' and existe and stocke.donnees is not null then
+        if (d->>'valeur') collate "C" < (stocke.donnees->>'valeur') collate "C" then
+          -- Une clôture ne recule pas ; une version périmée est simplement ignorée.
+          if m collate "C" > stocke.maj collate "C" then
+            motif := 'changement_invalide';
+          else
+            ignore := true;
+          end if;
+        elsif m collate "C" <= stocke.maj collate "C" then
+          if (d->>'valeur') collate "C" > (stocke.donnees->>'valeur') collate "C" then
+            majs[i] := stocke.maj; -- date plus tardive à maj plus ancien
+          else
+            ignore := true;
+          end if;
+        end if;
+      elsif existe and m collate "C" <= stocke.maj collate "C" then
+        ignore := true; -- version plus ancienne ou égale : ignorée
+      end if;
+    end if;
+
+    if motif is null and not ignore and t in ('operations', 'ecritures') and date_cloture is not null then
+      if (existe and (stocke.donnees->>'date') collate "C" <= date_cloture collate "C")
+         or (d->>'date') collate "C" <= date_cloture collate "C" then
+        motif := 'periode_cloturee';
+      end if;
+    end if;
+
+    motifs[i] := motif;
+    a_ecrire[i] := motif is null and not ignore;
+    if motif is not null and groupes[i] is not null and not groupes_refuses ? groupes[i] then
+      groupes_refuses := groupes_refuses || pg_catalog.jsonb_build_object(groupes[i], motif);
+    end if;
   end loop;
+
+  -- 2. Refus de groupe, puis écriture des changements acceptés.
+  for i in 1 .. nb loop
+    changement := changements->(i - 1);
+    if motifs[i] is null and groupes[i] is not null and groupes_refuses ? groupes[i] then
+      motifs[i] := groupes_refuses->>groupes[i];
+    end if;
+    if motifs[i] is not null then
+      refus := refus || pg_catalog.jsonb_build_array(pg_catalog.jsonb_build_object(
+        'table', changement->>'table', 'cle', changement->>'cle', 'motif', motifs[i]));
+      continue;
+    end if;
+    if not a_ecrire[i] then
+      continue;
+    end if;
+    t := changement->>'table';
+    d := changement->'donnees';
+    if pg_catalog.jsonb_typeof(d) = 'null' then
+      d := null;
+    elsif t = 'meta' then
+      d := pg_catalog.jsonb_set(d, '{maj}', pg_catalog.to_jsonb(majs[i]));
+    end if;
+    -- La condition protège d'un même enregistrement présent deux fois dans le lot.
+    insert into enregistrements as e (officine_id, table_nom, cle, maj, donnees, seq, auteur)
+    values (envoyer_changements.officine, t, changement->>'cle', majs[i], d,
+            pg_catalog.nextval('public.enregistrements_seq'), appelant)
+    on conflict (officine_id, table_nom, cle) do update
+      set maj = excluded.maj, donnees = excluded.donnees, seq = excluded.seq, auteur = excluded.auteur
+      where e.maj collate "C" < excluded.maj collate "C"
+         or (e.table_nom = 'meta' and e.cle = 'dateCloture'
+             and (excluded.donnees->>'valeur') collate "C" > (e.donnees->>'valeur') collate "C");
+  end loop;
+  return refus;
 end
 $$;
 
