@@ -194,8 +194,10 @@ saisie mobile et ordinateur synchronisée, l'import Excel, le hors ligne et les
   les opérations (journal, date, libellé, compte, débit, crédit), verrouillées
   après clôture.
 - `categorie` : correspondance « libellé courant » → compte(s) et traitement TVA
-  (ex. Achats médicaments → 6011 / Achats parapharmacie → 6012 / Ventes
-  médicaments → 7011 / Loyer → 6222 / Électricité → 6052 / Salaires → 661…).
+  (ex. Achats médicaments → 60111 / Achats parapharmacie → 60112 / Ventes
+  médicaments → 70111 / Ventes parapharmacie → 70112 / Loyer → 6222 /
+  Électricité → 6052 / Salaires → 661…) ; sous-comptes de 6011 et 7011
+  (marchandises « dans la Région »), modifiables.
 - `parametre_fiscal` : pays, exercice, clé (taux IS, minimum, TVA…), valeur,
   source, date de vérification.
 - `modele_import` : correspondance de colonnes mémorisée par fichier type.
