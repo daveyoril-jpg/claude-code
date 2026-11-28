@@ -11,6 +11,7 @@
     "test:sql": "bash scripts/tester-sql.sh"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.119.2",
     "dexie": "^4.4.7",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
