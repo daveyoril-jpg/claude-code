@@ -8,6 +8,11 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
+      includeAssets: ['icone-192.png', 'icone-512.png'],
+      workbox: {
+        globPatterns: ['**/*.{js,css,html,png,svg,webmanifest}'],
+        navigateFallback: 'index.html',
+      },
       manifest: {
         name: 'Officine OHADA',
         short_name: 'Officine',
@@ -16,7 +21,11 @@ export default defineConfig({
         start_url: '.',
         background_color: '#ffffff',
         theme_color: '#0b7a4b',
-        icons: [],
+        icons: [
+          { src: 'icone-192.png', sizes: '192x192', type: 'image/png' },
+          { src: 'icone-512.png', sizes: '512x512', type: 'image/png' },
+          { src: 'icone-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+        ],
       },
     }),
   ],

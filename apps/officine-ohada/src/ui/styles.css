@@ -1,0 +1,75 @@
+:root {
+  --vert: #0b7a4b;
+  --vert-fonce: #075c38;
+  --fond: #f4f7f5;
+  --carte: #ffffff;
+  --texte: #1b2420;
+  --texte-doux: #55635b;
+  --bordure: #d5ded9;
+  --hauteur-nav: 60px;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-size: 17px;
+  line-height: 1.4;
+  color: var(--texte);
+  background: var(--fond);
+}
+
+h1 { font-size: 1.4rem; margin: 0 0 1rem; color: var(--vert-fonce); }
+h2 { font-size: 1rem; margin: 0; font-weight: 600; color: var(--texte-doux); }
+.sous-titre { margin: 1.5rem 0 0.5rem; }
+
+.chargement { padding: 2rem 1rem; text-align: center; color: var(--texte-doux); }
+
+.coque { min-height: 100vh; padding-bottom: var(--hauteur-nav); }
+.contenu { padding: 1rem; max-width: 960px; margin: 0 auto; }
+
+/* Mobile : barre basse */
+.navigation {
+  position: fixed; left: 0; right: 0; bottom: 0;
+  height: var(--hauteur-nav);
+  display: flex;
+  background: var(--carte);
+  border-top: 1px solid var(--bordure);
+  z-index: 10;
+}
+.navigation a {
+  flex: 1; min-width: 0; min-height: 44px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 2px; font-size: 0.72rem; text-decoration: none; color: var(--texte-doux);
+}
+.navigation a .icone { font-size: 1.3rem; line-height: 1; }
+.navigation a.actif { color: var(--vert); font-weight: 700; }
+.navigation a:focus-visible, .bouton:focus-visible { outline: 3px solid var(--vert); outline-offset: -3px; }
+
+.grille { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }
+.carte {
+  background: var(--carte); border: 1px solid var(--bordure);
+  border-radius: 12px; padding: 0.75rem;
+}
+.montant { margin: 0.25rem 0 0; font-size: 1.1rem; font-weight: 700; overflow-wrap: anywhere; }
+
+.liens { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 1.5rem; }
+.bouton {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-height: 44px; padding: 0 1rem;
+  background: var(--vert); color: #fff; border-radius: 10px;
+  text-decoration: none; font-weight: 600;
+}
+
+/* Ordinateur : navigation latérale */
+@media (min-width: 768px) {
+  .coque { padding-bottom: 0; padding-left: 220px; }
+  .navigation {
+    top: 0; bottom: auto; right: auto; width: 220px; height: auto;
+    flex-direction: column; border-top: 0; border-right: 1px solid var(--bordure);
+    padding-top: 1rem; height: 100vh;
+  }
+  .navigation a { flex: none; flex-direction: row; justify-content: flex-start; gap: 0.75rem; padding: 0 1.25rem; min-height: 48px; font-size: 1rem; }
+  .grille { grid-template-columns: repeat(4, 1fr); }
+}
