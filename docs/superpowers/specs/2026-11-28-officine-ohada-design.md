@@ -1,6 +1,6 @@
 # Officine OHADA — application de comptabilité et d'états financiers pour pharmacie (Gabon)
 
-Date : 2026-11-28 · Statut : brouillon, en attente d'approbation
+Date : 2026-11-28 · Statut : en attente d'approbation
 
 ## 1. Intention
 
@@ -120,8 +120,42 @@ saisie mobile et ordinateur synchronisée, l'import Excel, le hors ligne et les
 - Import Excel : pas d'exemple fourni → modèle standard + correspondance de
   colonnes.
 - Approche A.
+- Forme juridique : **entreprise individuelle**, officine **déjà en activité**
+  à Lastoursville (Gabon).
+- Ventes : principalement **en espèces**, aussi par **Airtel Money**.
+- Première déclaration à produire avec l'application : **exercice 2026**
+  (dépôt en 2027), le plus tôt possible.
 
 ## 6. Conception
+
+### 6.0 Conséquences des réponses du propriétaire
+
+- **Entreprise individuelle** : pas de capital social ; capitaux propres en
+  capital personnel et compte de l'exploitant (prélèvements / apports du
+  propriétaire). L'impôt est l'**IRPP dans la catégorie des bénéfices
+  industriels et commerciaux (BIC)**, pas l'impôt sur les sociétés ; la DSF
+  produite est celle des entreprises individuelles. Le **régime fiscal**
+  (réel normal, réel simplifié ou autre régime des petites entreprises) n'est
+  pas connu : il est demandé à la configuration et détermine les tableaux de
+  DSF ; taux, barèmes et minimum de perception sont des paramètres à vérifier.
+- **Système comptable** : proposé selon le chiffre d'affaires 2026 HT (SMT
+  si < 60 000 000 FCFA pour une activité de négoce, sinon système normal),
+  confirmé par le propriétaire et son comptable.
+- **Trésorerie** : trois comptes de départ — Caisse (571), Airtel Money
+  (compte de monnaie électronique, sous-compte de la classe 5), Banque (521)
+  si elle existe. Les ventes du jour se saisissent avec la **répartition
+  espèces / Airtel Money**.
+- **Détail des ventes** (*choix du concepteur*) : répartition facultative
+  médicaments / parapharmacie, pour pouvoir appliquer la TVA si l'exonération
+  des médicaments a pris fin. Le **tiers payant (CNAMGS, assurances)** n'est
+  pas suivi en v1 — le propriétaire ne l'a pas mentionné ; une catégorie
+  « vente à crédit » permet d'enregistrer les rares créances clients.
+- **Officine existante** : reprise du bilan d'ouverture au 1er janvier 2026
+  (ou chiffres de l'exercice 2025) et rattrapage des opérations 2026 déjà
+  passées, d'où l'importance de l'**import Excel** dès le premier lot.
+- **Échéance** : la DSF 2026 se dépose en 2027 (date limite gabonaise à
+  vérifier). Le découpage en lots est réordonné pour livrer au plus vite un
+  chemin complet saisie → états → DSF (voir § 7).
 
 ### 6.1 Choix techniques (choix du concepteur)
 
@@ -198,12 +232,16 @@ saisie mobile et ordinateur synchronisée, l'import Excel, le hors ligne et les
   (actif = passif, résultat du bilan = résultat du compte de résultat,
   variation de trésorerie du TFT = variation des comptes de trésorerie).
 - Impôt : résultat fiscal = résultat comptable ± réintégrations/déductions
-  saisies ; impôt dû = max(IS, minimum de perception) selon les paramètres.
+  saisies ; impôt dû selon le régime de l'officine (entreprise individuelle :
+  IRPP-BIC et minimum de perception éventuel ; société : max(IS, minimum)),
+  avec taux et barèmes tirés des paramètres fiscaux.
 
 ### 6.5 Tests et vérification
 
 - Tests unitaires du moteur comptable (génération d'écritures, balance, états)
   sur un jeu de données d'officine fictive couvrant un exercice complet.
+- Test d'acceptation : un exercice 2026 complet de l'officine, ressaisi ou
+  importé, produit des états équilibrés et une DSF relus par un comptable.
 - Tests de l'import sur fichiers Excel variés (colonnes dans le désordre,
   dates en texte, montants avec séparateurs).
 - Tests de bout en bout sur mobile (360 px) et ordinateur : saisie hors ligne
@@ -216,9 +254,16 @@ saisie mobile et ordinateur synchronisée, l'import Excel, le hors ligne et les
   SYSCOHADA révisé.
 - Mise en page exacte des états et des tableaux de la DSF, à partir des modèles
   officiels (AUDCIF et DGI Gabon) — à récupérer et vérifier.
-- Découpage en lots de livraison (proposé : 1. saisie + hors ligne + tableau de
-  bord ; 2. import/export Excel ; 3. moteur comptable + balance ; 4. états
-  SYSCOHADA ; 5. DSF Gabon + clôture).
+- Découpage en lots, ordonné pour l'échéance de la DSF 2026 :
+  1. saisie (achats, ventes du jour espèces/Airtel Money, dépenses) + bilan
+     d'ouverture + import Excel du rattrapage 2026 ;
+  2. moteur comptable : écritures, journaux, grand livre, balance, exports ;
+  3. clôture (inventaire de stock, amortissements) + états SYSCOHADA (système
+     retenu pour l'officine en premier : SMT ou normal) ;
+  4. DSF Gabon pour entreprise individuelle ;
+  5. ensuite : hors ligne complet, tableau de bord avancé, rôles employés,
+     second système d'états, autres pays.
+  Le mode hors ligne simple (saisie gardée sur l'appareil) reste dans le lot 1.
 
 ## 8. Avertissement
 
