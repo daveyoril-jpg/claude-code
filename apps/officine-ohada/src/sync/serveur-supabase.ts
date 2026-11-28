@@ -51,7 +51,7 @@ const MESSAGES_SERVEUR: [string, string][] = [
 ];
 
 function estReseau(erreur: unknown): boolean {
-  if (erreur instanceof TypeError) return true;
+  if (erreur instanceof TypeError) return /fetch|network|load failed/i.test(erreur.message);
   const e = erreur as Partial<ErreurClient> | null;
   if (!e) return false;
   if (typeof e.status === 'number' && (e.status === 0 || e.status >= 500)) return true;

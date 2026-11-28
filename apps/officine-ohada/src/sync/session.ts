@@ -1,5 +1,5 @@
 import { ErreurSaisie } from '../domain/ecritures';
-import { appeler, type ClientSupabase } from './serveur-supabase';
+import { appeler, traduireErreur, type ClientSupabase } from './serveur-supabase';
 
 export type Role = 'proprietaire' | 'comptable' | 'saisie';
 
@@ -13,6 +13,10 @@ const MESSAGES_AUTH: [RegExp, string][] = [
   [/already registered|already been registered|user_already_exists/i, 'Cet e-mail a déjà un compte'],
   [/password.*(at least|short|characters)/i, 'Le mot de passe doit faire au moins 8 caractères'],
 ];
+
+function sessionAbsente(e: { name?: string; message?: string }): boolean {
+  return e.name === 'AuthSessionMissingError' || /session missing/i.test(e.message ?? '');
+}
 
 export async function seConnecter(
   client: ClientSupabase,
@@ -33,7 +37,16 @@ export async function creerCompte(
   if (motDePasse.length < 8) {
     throw new ErreurSaisie('Le mot de passe doit faire au moins 8 caractères');
   }
-  await appeler(() => client.auth.signUp({ email, password: motDePasse }), MESSAGES_AUTH);
+  const { data } = await appeler(
+    () => client.auth.signUp({ email, password: motDePasse }),
+    MESSAGES_AUTH,
+  );
+  // Supabase (confirmation activée) renvoie un utilisateur sans identités si l'e-mail existe déjà.
+  const identites = (data as { user?: { identities?: unknown[] | null } | null } | null)?.user
+    ?.identities;
+  if (Array.isArray(identites) && identites.length === 0) {
+    throw new ErreurSaisie('Cet e-mail a déjà un compte');
+  }
 }
 
 export async function seDeconnecter(client: ClientSupabase): Promise<void> {
@@ -41,8 +54,14 @@ export async function seDeconnecter(client: ClientSupabase): Promise<void> {
 }
 
 export async function lireSession(client: ClientSupabase): Promise<Session> {
-  const { data } = await appeler(() => client.auth.getUser());
-  const user = data?.user;
+  const reponse = await client.auth.getUser().then(
+    (r) => r,
+    (e) => {
+      throw traduireErreur(e);
+    },
+  );
+  if (reponse.error && !sessionAbsente(reponse.error)) throw traduireErreur(reponse.error);
+  const user = reponse.data?.user;
   if (!user) return { utilisateur: null, officines: [] };
   const membres = (
     await appeler(() => client.from('membres').select('officine_id, role').eq('user_id', user.id))

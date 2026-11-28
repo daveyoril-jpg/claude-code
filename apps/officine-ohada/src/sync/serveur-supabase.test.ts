@@ -124,6 +124,15 @@ describe('ServeurSupabase', () => {
     );
   });
 
+  it('un TypeError sans rapport avec le réseau n est pas ErreurReseau', async () => {
+    const { client } = clientFactice({
+      rpc: () => Promise.reject(new TypeError('x is undefined')),
+    });
+    const p = new ServeurSupabase(client).envoyer('o1', [ch]);
+    await expect(p).rejects.toBeInstanceOf(TypeError);
+    await expect(p).rejects.not.toBeInstanceOf(ErreurReseau);
+  });
+
   it('statut 0 ou 5xx devient ErreurReseau', async () => {
     for (const status of [0, 500, 503]) {
       const { client } = clientFactice({ rpc: { data: null, error: { message: 'boom', status } } });
@@ -195,6 +204,27 @@ describe('session', () => {
     const spy = vi.spyOn(client.auth, 'signOut');
     await seDeconnecter(client);
     expect(spy).toHaveBeenCalled();
+  });
+
+  it('lireSession déconnecté (AuthSessionMissingError renvoyée)', async () => {
+    const { client } = clientFactice({
+      auth: {
+        getUser: {
+          data: { user: null },
+          error: { name: 'AuthSessionMissingError', message: 'Auth session missing!', status: 400 } as any,
+        },
+      },
+    });
+    expect(await lireSession(client)).toEqual({ utilisateur: null, officines: [] });
+  });
+
+  it('creerCompte détecte un e-mail existant (identities vide)', async () => {
+    const { client } = clientFactice({
+      auth: { signUp: { data: { user: { id: 'u', identities: [] } }, error: null } },
+    });
+    await expect(creerCompte(client, 'a@b.cd', 'motdepasse')).rejects.toThrow(
+      'Cet e-mail a déjà un compte',
+    );
   });
 
   it('lireSession sans utilisateur', async () => {
