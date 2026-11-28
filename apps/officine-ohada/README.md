@@ -39,9 +39,70 @@ npm run build     # vérification des types puis build de production dans dist/
 npx vite preview  # aperçu local du build
 ```
 
-## Limites de cette première version
+## Limites actuelles
 
-- **Les données restent sur l'appareil** (IndexedDB du navigateur) : pas de compte, pas de synchronisation entre appareils, pas de sauvegarde en ligne. L'application demande au navigateur un stockage persistant ; s'il le refuse, l'accueil le signale. Vider les données du navigateur efface la comptabilité ; téléchargez régulièrement une sauvegarde (Paramètres → Sauvegarde) pour en garder une copie.
-- La synchronisation et les rôles viennent dans le plan 2, la clôture et les états SYSCOHADA dans le plan 3, la DSF dans le plan 4.
+- **Sans configuration en ligne, les données restent sur l'appareil** (IndexedDB du navigateur). Lorsque la synchronisation est configurée (voir « Mise en ligne » ci-dessous) et qu'un compte est créé, les données se synchronisent entre appareils et sont conservées sur le serveur ; sinon l'application se comporte comme avant. L'application demande au navigateur un stockage persistant ; s'il le refuse, l'accueil le signale. Vider les données du navigateur efface la copie locale : téléchargez régulièrement une sauvegarde (voir « Sauvegardes »).
+- La clôture de l'exercice et les états SYSCOHADA restent à venir (plan 3), la DSF Gabon aussi (plan 4).
 - Excel : la bibliothèque `xlsx` est figée en version **0.18.5** (dernière version publiée sur npm ; les versions plus récentes ne sont distribuées que par cdn.sheetjs.com). Elle sert à lire les fichiers que l'utilisateur choisit lui-même d'importer (opérations, sauvegarde à restaurer) et à écrire les fichiers qu'il télécharge (modèle de saisie, export comptable, sauvegarde).
 - Taux et statut de TVA des médicaments : valeurs par défaut à vérifier (statut « à vérifier », exonéré par défaut), modifiables dans les Paramètres.
+
+## Mise en ligne
+
+Ce guide s'adresse au propriétaire de l'officine, sans connaissance technique. Comptez environ 30 minutes. Les écrans de Supabase et de Netlify évoluent : les libellés exacts peuvent légèrement varier, mais les noms ci-dessous restent reconnaissables. Tout est gratuit pour un usage comme le vôtre.
+
+Vous aurez besoin d'une adresse e-mail et du dépôt de l'application (un développeur peut vous le lier à votre compte GitHub).
+
+### Partie 1 : créer la base en ligne (Supabase)
+
+1. Allez sur supabase.com et créez un compte gratuit (« Start your project » / « Sign up »).
+2. Cliquez sur **« Nouveau projet »** (« New project »). Si on vous demande une organisation, gardez celle proposée.
+3. Donnez un nom au projet, par exemple « officine ».
+4. **Mot de passe de la base de données** : choisissez-en un long, ou utilisez le bouton de génération. **Notez-le dans un endroit sûr** (carnet fermé, gestionnaire de mots de passe). Vous n'en aurez presque jamais besoin, mais il est difficile à retrouver.
+5. **Région** : choisissez la plus proche du Gabon si on vous la propose, c'est-à-dire en Europe (par exemple Paris ou Francfort). L'application sera plus rapide.
+6. Cliquez sur « Create new project » et attendez que le projet soit prêt (1 à 2 minutes).
+7. Dans le menu de gauche, ouvrez **« SQL Editor »**, puis créez une nouvelle requête (« New query »).
+8. Ouvrez le fichier `supabase/migrations/0001_officine.sql` de ce dépôt, copiez **tout** son contenu, collez-le dans l'éditeur, puis cliquez sur **« Run »**. Le message de réussite (« Success ») doit apparaître. Cette étape crée les tables et les règles de sécurité : à ne faire qu'une fois.
+9. Ouvrez **« Authentication → Providers → Email »** et vérifiez que la connexion par e-mail est **activée** (« Enable Email provider »). Gardez la confirmation de l'adresse e-mail activée : c'est plus sûr.
+10. Ouvrez **« Project Settings → API »** et copiez deux valeurs dans un bloc-notes :
+    - **Project URL** (de la forme `https://xxxx.supabase.co`) ;
+    - la clé **anon / public**.
+
+> **Attention : ne copiez et ne partagez jamais la clé `service_role`.** Elle contourne toutes les protections et donne accès à toutes les données. Seule la clé « anon » (publique) est faite pour être utilisée par l'application. Si la clé `service_role` a été vue par quelqu'un d'autre, changez-la dans Supabase.
+
+### Partie 2 : publier l'application (Netlify)
+
+1. Allez sur netlify.com et créez un compte gratuit (vous pouvez vous connecter avec GitHub).
+2. Cliquez sur **« Add new site → Import an existing project »**, choisissez GitHub, puis le dépôt de l'application.
+3. Dans les réglages de construction, renseignez **« Base directory » = `apps/officine-ohada`**. Les autres valeurs (commande `npm run build`, dossier `dist`) sont lues automatiquement dans le fichier `netlify.toml`.
+4. Ouvrez **« Environment variables »** (variables d'environnement) et ajoutez les deux variables suivantes avec les valeurs notées à l'étape précédente :
+    - `VITE_SUPABASE_URL` = le « Project URL » ;
+    - `VITE_SUPABASE_ANON_KEY` = la clé « anon / public ».
+5. Cliquez sur **« Deploy »**. Au bout de quelques minutes, Netlify affiche l'adresse de votre site (de la forme `https://nom-choisi.netlify.app`). Vous pouvez la personnaliser dans les réglages du site.
+6. Si vous modifiez ensuite une variable, relancez un déploiement (« Trigger deploy ») : les valeurs sont prises au moment de la construction.
+
+### Partie 3 : installer l'application sur le téléphone
+
+1. Sur le téléphone Android, ouvrez l'adresse du site dans **Chrome**.
+2. Ouvrez le menu de Chrome (trois points en haut à droite) puis **« Ajouter à l'écran d'accueil »** (ou « Installer l'application »).
+3. Confirmez. L'icône « Officine OHADA » apparaît sur l'écran d'accueil ; l'application s'ouvre ensuite comme n'importe quelle autre et fonctionne aussi sans connexion.
+
+### Premier lancement
+
+Dans l'application, ouvrez **« Compte »** (depuis l'accueil ou les Paramètres), créez votre compte avec votre e-mail, puis créez votre officine : vous en êtes le propriétaire.
+
+## Synchronisation et rôles
+
+- **Sans les deux variables** `VITE_SUPABASE_URL` et `VITE_SUPABASE_ANON_KEY`, l'application fonctionne uniquement sur l'appareil, comme avant. Pour tester en local, copiez `.env.example` en `.env.local` (jamais commité) et remplissez-le avec la clé **anon** uniquement.
+- **Hors ligne** : vous saisissez normalement ; les modifications partent vers le serveur dès que la connexion revient. Si deux appareils modifient la même chose, la version la plus récente l'emporte. Une période clôturée reste en lecture seule, y compris sur le serveur.
+- **Rôles** :
+    - **propriétaire** : tout, y compris gérer les membres ;
+    - **comptable** : tout sauf gérer les membres ;
+    - **saisie** : enregistre des opérations (et leurs écritures) ; consulte le reste sans le modifier.
+- **Inviter quelqu'un** : le propriétaire crée une invitation depuis « Compte » ; un code de 8 caractères est généré, valable 7 jours, à transmettre à la personne. Elle crée son compte, saisit le code et obtient le rôle prévu.
+- **Rejoindre une officine** exige un appareil vide (sans données locales) : sinon ces données se mélangeraient à celles de l'officine. Utilisez un autre navigateur ou un autre téléphone, ou videz d'abord l'appareil après une sauvegarde.
+- **« Détacher cet appareil »** (dans « Compte ») coupe le lien entre l'appareil et l'officine ; faites-le avant de prêter ou de rendre un téléphone.
+- Isolation : un utilisateur ne voit jamais les données d'une officine dont il n'est pas membre (règles de sécurité testées avec `npm run test:sql`).
+
+## Sauvegardes
+
+Même avec la synchronisation en ligne, **téléchargez régulièrement une sauvegarde** (Paramètres → Sauvegarde), par exemple à chaque fin de mois, et gardez le fichier ailleurs que sur le téléphone (e-mail, clé USB, ordinateur). Une copie à vous reste la meilleure protection contre une erreur de manipulation.

@@ -1,0 +1,20 @@
+# Dans Netlify, réglez « Base directory » sur apps/officine-ohada.
+# Ce fichier est lu depuis ce dossier : ne pas ajouter de « base » ici.
+[build]
+  command = "npm run build"
+  publish = "dist"
+
+[build.environment]
+  NODE_VERSION = "22"
+
+# Le service worker et la page d'accueil ne doivent pas rester en cache,
+# sinon une mise à jour de l'application n'atteint pas les téléphones.
+[[headers]]
+  for = "/sw.js"
+  [headers.values]
+    Cache-Control = "no-cache"
+
+[[headers]]
+  for = "/index.html"
+  [headers.values]
+    Cache-Control = "no-cache"
