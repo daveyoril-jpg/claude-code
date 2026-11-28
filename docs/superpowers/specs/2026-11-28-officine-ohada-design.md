@@ -1,6 +1,6 @@
 # Officine OHADA — application de comptabilité et d'états financiers pour pharmacie (Gabon)
 
-Date : 2026-11-28 · Statut : en attente d'approbation
+Date : 2026-11-28 · Statut : approuvé le 2026-11-28
 
 ## 1. Intention
 
@@ -135,9 +135,15 @@ saisie mobile et ordinateur synchronisée, l'import Excel, le hors ligne et les
   propriétaire). L'impôt est l'**IRPP dans la catégorie des bénéfices
   industriels et commerciaux (BIC)**, pas l'impôt sur les sociétés ; la DSF
   produite est celle des entreprises individuelles. Le **régime fiscal**
-  (réel normal, réel simplifié ou autre régime des petites entreprises) n'est
-  pas connu : il est demandé à la configuration et détermine les tableaux de
-  DSF ; taux, barèmes et minimum de perception sont des paramètres à vérifier.
+  actuel est le **régime simplifié** (réel simplifié) : c'est la valeur par
+  défaut, et la DSF du régime simplifié est celle livrée en premier. Le régime
+  reste **modifiable** dans les paramètres (réel normal, autre) et détermine
+  les tableaux de DSF ; taux, barèmes et minimum de perception sont des
+  paramètres modifiables à vérifier.
+- **Principe général demandé par le propriétaire** : tout ce qui relève d'un
+  choix ou d'une règle susceptible de changer (régime fiscal, système
+  comptable, taux, catégories, comptes, modes de paiement, seuils) est
+  **paramétrable** par l'utilisateur, jamais figé dans le code.
 - **Système comptable** : proposé selon le chiffre d'affaires 2026 HT (SMT
   si < 60 000 000 FCFA pour une activité de négoce, sinon système normal),
   confirmé par le propriétaire et son comptable.
