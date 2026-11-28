@@ -73,4 +73,22 @@ describe('genererEcriture', () => {
     expect(d('banque').journal).toBe('OD');
     expect(genererEcriture({ ...base, type: 'depense', categorieId: 'depense_loyer', montantTTC: 400, repartition: [], tiers: 'Bailleur' }, ref).journal).toBe('OD');
   });
+
+  it('utilise le compte de la catégorie pour apport, prélèvement, règlement, encaissement', () => {
+    const cats = categoriesParDefaut().map((c) => (c.id === 'prelevement' ? { ...c, compte: '1042' } : c));
+    const r = genererEcriture({ ...base, type: 'prelevement_exploitant', categorieId: 'prelevement', montantTTC: 100, repartition: [{ modeId: 'especes', montant: 100 }] }, { ...ref, categories: cats });
+    expect(r.lignes[0]).toEqual({ compte: '1042', debit: 100, credit: 0 });
+  });
+
+  it('TVA : vente à crédit, achat de médicaments, dépense taxable', () => {
+    const refTaxable = { ...ref, parametres: { ...ref.parametres, tvaMedicaments: { ...ref.parametres.tvaMedicaments, statut: 'taxable' as const } } };
+    const vc = genererEcriture({ ...base, type: 'vente_credit', categorieId: 'vente_credit_medicaments', montantTTC: 118000, repartition: [], tiers: 'Client' }, refTaxable);
+    expect(vc.lignes).toContainEqual({ compte: '4431', debit: 0, credit: 18000 });
+    const am = genererEcriture({ ...base, type: 'achat', categorieId: 'achat_medicaments', montantTTC: 118000, repartition: [{ modeId: 'especes', montant: 118000 }] }, refTaxable);
+    expect(am.lignes).toContainEqual({ compte: '4452', debit: 18000, credit: 0 });
+    const cats = [...categoriesParDefaut(), { id: 'dep_tx', libelle: 'Dépense taxable', type: 'depense' as const, compte: '6054', tva: 'taxable' as const }];
+    const d = genererEcriture({ ...base, type: 'depense', categorieId: 'dep_tx', montantTTC: 118000, repartition: [{ modeId: 'especes', montant: 118000 }] }, { ...ref, categories: cats });
+    expect(d.lignes).toContainEqual({ compte: '4452', debit: 18000, credit: 0 });
+    expect(estEquilibree(d)).toBe(true);
+  });
 });

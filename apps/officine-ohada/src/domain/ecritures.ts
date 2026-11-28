@@ -1,6 +1,8 @@
 import type { Montant } from './montant';
 import type { Categorie, Ecriture, LigneEcriture, Operation, Parametres } from './types';
 
+export type { Operation, LigneEcriture, Ecriture } from './types';
+
 export class ErreurSaisie extends Error {
   constructor(message: string) {
     super(message);
@@ -92,16 +94,16 @@ export function genererEcriture(
       break;
     }
     case 'apport_exploitant':
-      lignes = [...paiements.map((p) => debit(p.compte, p.montant)), credit('1041', total)];
+      lignes = [...paiements.map((p) => debit(p.compte, p.montant)), credit(categorie.compte, total)];
       break;
     case 'prelevement_exploitant':
-      lignes = [debit('1047', total), ...paiements.map((p) => credit(p.compte, p.montant))];
+      lignes = [debit(categorie.compte, total), ...paiements.map((p) => credit(p.compte, p.montant))];
       break;
     case 'reglement_fournisseur':
-      lignes = [debit('401', total), ...paiements.map((p) => credit(p.compte, p.montant))];
+      lignes = [debit(categorie.compte, total), ...paiements.map((p) => credit(p.compte, p.montant))];
       break;
     case 'encaissement_client':
-      lignes = [...paiements.map((p) => debit(p.compte, p.montant)), credit('411', total)];
+      lignes = [...paiements.map((p) => debit(p.compte, p.montant)), credit(categorie.compte, total)];
       break;
   }
 
