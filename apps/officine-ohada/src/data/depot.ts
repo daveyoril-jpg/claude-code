@@ -1,0 +1,121 @@
+import { BaseOfficine } from './db';
+import { ErreurSaisie, genererEcriture } from '../domain/ecritures';
+import { categoriesParDefaut } from '../domain/categories';
+import { ecritureOuverture, type SoldeOuverture } from '../domain/ouverture';
+import type { Montant } from '../domain/montant';
+import { parametresParDefaut } from '../domain/parametres';
+import { planComptableParDefaut } from '../domain/plan-comptable';
+import type { Categorie, Compte, Ecriture, Operation, Parametres, TypeOperation } from '../domain/types';
+
+const CLE_CLOTURE = 'dateCloture';
+const CLE_INITIALISE = 'initialise';
+
+export class Depot {
+  private constructor(private readonly db: BaseOfficine) {}
+
+  static async ouvrir(nom = 'officine-ohada'): Promise<Depot> {
+    const db = new BaseOfficine(nom);
+    await db.open();
+    await db.transaction('rw', [db.parametres, db.comptes, db.categories, db.meta], async () => {
+      if (await db.meta.get(CLE_INITIALISE)) return;
+      await db.parametres.put({ ...parametresParDefaut(new Date().getFullYear()), id: 'courant' });
+      await db.comptes.bulkPut(planComptableParDefaut());
+      await db.categories.bulkPut(categoriesParDefaut());
+      await db.meta.put({ cle: CLE_INITIALISE, valeur: true });
+    });
+    return new Depot(db);
+  }
+
+  async parametres(): Promise<Parametres> {
+    const { id: _id, ...p } = (await this.db.parametres.get('courant'))!;
+    return p;
+  }
+
+  async enregistrerParametres(p: Parametres): Promise<void> {
+    await this.db.parametres.put({ ...p, id: 'courant' });
+  }
+
+  comptes(): Promise<Compte[]> { return this.db.comptes.toArray(); }
+  async enregistrerCompte(c: Compte): Promise<void> { await this.db.comptes.put(c); }
+  categories(): Promise<Categorie[]> { return this.db.categories.toArray(); }
+  async enregistrerCategorie(c: Categorie): Promise<void> { await this.db.categories.put(c); }
+
+  async dateCloture(): Promise<string | null> {
+    return ((await this.db.meta.get(CLE_CLOTURE))?.valeur as string | undefined) ?? null;
+  }
+
+  async cloturerPeriode(jusquAu: string): Promise<void> {
+    await this.db.meta.put({ cle: CLE_CLOTURE, valeur: jusquAu });
+  }
+
+  private async verifierPeriode(...dates: string[]): Promise<void> {
+    const cloture = await this.dateCloture();
+    if (cloture && dates.some((d) => d <= cloture)) {
+      throw new ErreurSaisie(`Opération impossible : période clôturée jusqu'au ${cloture}.`);
+    }
+  }
+
+  private async ecritureDe(op: Operation): Promise<Ecriture> {
+    const [categories, parametres] = await Promise.all([this.categories(), this.parametres()]);
+    return genererEcriture(op, { categories, parametres });
+  }
+
+  async ajouterOperation(saisie: Omit<Operation, 'id'>): Promise<Operation> {
+    const op: Operation = { ...saisie, id: crypto.randomUUID() };
+    return this.db.transaction('rw', [this.db.operations, this.db.ecritures, this.db.categories, this.db.parametres, this.db.meta], async () => {
+      await this.verifierPeriode(op.date);
+      const ecriture = await this.ecritureDe(op);
+      await this.db.operations.add(op);
+      await this.db.ecritures.add(ecriture);
+      return op;
+    });
+  }
+
+  async modifierOperation(op: Operation): Promise<void> {
+    await this.db.transaction('rw', [this.db.operations, this.db.ecritures, this.db.categories, this.db.parametres, this.db.meta], async () => {
+      const ancienne = await this.db.operations.get(op.id);
+      if (!ancienne) throw new ErreurSaisie('Opération introuvable.');
+      await this.verifierPeriode(ancienne.date, op.date);
+      const ecriture = await this.ecritureDe(op);
+      await this.db.ecritures.where('operationId').equals(op.id).delete();
+      await this.db.operations.put(op);
+      await this.db.ecritures.add(ecriture);
+    });
+  }
+
+  async supprimerOperation(id: string): Promise<void> {
+    await this.db.transaction('rw', [this.db.operations, this.db.ecritures, this.db.meta], async () => {
+      const op = await this.db.operations.get(id);
+      if (!op) return;
+      await this.verifierPeriode(op.date);
+      await this.db.ecritures.where('operationId').equals(id).delete();
+      await this.db.operations.delete(id);
+    });
+  }
+
+  async operations(filtre: { du?: string; au?: string; type?: TypeOperation } = {}): Promise<Operation[]> {
+    const { du, au, type } = filtre;
+    const liste = await this.db.operations.toArray();
+    return liste
+      .filter((o) => (!du || o.date >= du) && (!au || o.date <= au) && (!type || o.type === type))
+      .sort((a, b) => a.date.localeCompare(b.date));
+  }
+
+  ecritures(): Promise<Ecriture[]> { return this.db.ecritures.toArray(); }
+
+  async enregistrerOuverture(soldes: SoldeOuverture[], date: string): Promise<{ ecart: Montant }> {
+    const { ecriture, ecart } = ecritureOuverture(soldes, date);
+    await this.db.transaction('rw', [this.db.ecritures, this.db.meta], async () => {
+      const anciennes = await this.db.ecritures.where('journal').equals('AN').toArray();
+      await this.verifierPeriode(date, ...anciennes.map((e) => e.date));
+      await this.db.ecritures.where('journal').equals('AN').delete();
+      await this.db.ecritures.add(ecriture);
+    });
+    return { ecart };
+  }
+
+  async empreintesImport(): Promise<Set<string>> {
+    const ops = await this.db.operations.toArray();
+    return new Set(ops.map((o) => o.empreinteImport).filter((e): e is string => !!e));
+  }
+}
