@@ -1,5 +1,5 @@
 import * as XLSX from 'xlsx';
-import type { Depot, DonneesDepot } from '../data/depot';
+import type { Depot, DonneesDepot, DonneesImportees } from '../data/depot';
 import { ErreurSaisie, estEquilibree } from '../domain/ecritures';
 import type { Ecriture, Operation } from '../domain/types';
 import { versClasseur } from './excel';
@@ -68,7 +68,7 @@ export async function exporterSauvegarde(d: Depot): Promise<ArrayBuffer> {
   ]);
 }
 
-function verifier(d: DonneesDepot): void {
+function verifier(d: DonneesImportees): void {
   if (d.parametres.length === 0) throw new ErreurSaisie('Sauvegarde incomplète : aucun paramètre.');
   const ids = new Set<string>();
   for (const o of d.operations as Partial<Operation>[]) {
@@ -117,7 +117,7 @@ export async function restaurerSauvegarde(d: Depot, donnees: ArrayBuffer): Promi
     // Une cellule vide est une écriture sans opération (ouverture) : null, pas absent.
     ecritures: lire('ecritures').map((e) => ({ ...e, operationId: e.operationId ?? null })),
     meta: meta.filter((m) => m.cle !== CLE_FORMAT),
-  } as unknown as DonneesDepot;
+  } as unknown as DonneesImportees;
   verifier(tout);
   await d.importerTout(tout);
 }

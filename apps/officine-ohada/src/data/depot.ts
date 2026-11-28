@@ -1,4 +1,4 @@
-import { BaseOfficine, type LigneParametres, type Meta } from './db';
+import { BaseOfficine, CLE_APPAREIL, TABLES_DONNEES, type LigneParametres, type Meta, type Stocke } from './db';
 import { ErreurSaisie, genererEcriture, memeImputation } from '../domain/ecritures';
 import { categoriesParDefaut } from '../domain/categories';
 import { ecritureOuverture, type SoldeOuverture } from '../domain/ouverture';
@@ -6,46 +6,117 @@ import { formaterDate, lireDate, type Montant } from '../domain/montant';
 import { parametresParDefaut } from '../domain/parametres';
 import { planComptableParDefaut } from '../domain/plan-comptable';
 import type { Categorie, Compte, Ecriture, Operation, Parametres, TypeOperation } from '../domain/types';
+import { Horloge, MAJ_DEFAUT, type EntreeFile, type NomTable } from '../sync/horloge';
 
 const CLE_CLOTURE = 'dateCloture';
 const CLE_INITIALISE = 'initialise';
+/** Seule clé meta partagée entre appareils ; toutes les autres restent locales. */
+const META_SYNCHRONISEES = new Set([CLE_CLOTURE]);
+/** Clés propres à cet appareil : jamais reprises d'une sauvegarde, conservées à la restauration. */
+const CLES_APPAREIL = new Set([CLE_APPAREIL, 'curseurSync', 'officineId']);
 
 export class Depot {
-  private constructor(private readonly db: BaseOfficine) {}
+  private constructor(private readonly db: BaseOfficine, private readonly horloge: Horloge) {}
 
   static async ouvrir(nom = 'officine-ohada'): Promise<Depot> {
     const db = new BaseOfficine(nom);
     await db.open();
-    await db.transaction('rw', [db.parametres, db.comptes, db.categories, db.meta], async () => {
-      if (await db.meta.get(CLE_INITIALISE)) return;
-      await db.parametres.put({ ...parametresParDefaut(new Date().getFullYear()), id: 'courant' });
-      await db.comptes.bulkPut(planComptableParDefaut());
-      await db.categories.bulkPut(categoriesParDefaut());
-      await db.meta.put({ cle: CLE_INITIALISE, valeur: true });
+    const appareil = await db.transaction('rw', [db.parametres, db.comptes, db.categories, db.meta], async () => {
+      if (!(await db.meta.get(CLE_INITIALISE))) {
+        // Valeurs par défaut : pas mises en file, `maj` minimal pour que toute vraie version l'emporte.
+        const maj = MAJ_DEFAUT;
+        await db.parametres.put({ ...parametresParDefaut(new Date().getFullYear()), id: 'courant', maj });
+        await db.comptes.bulkPut(planComptableParDefaut().map((c) => ({ ...c, maj })));
+        await db.categories.bulkPut(categoriesParDefaut().map((c) => ({ ...c, maj })));
+        await db.meta.put({ cle: CLE_INITIALISE, valeur: true, maj });
+      }
+      const existant = (await db.meta.get(CLE_APPAREIL))?.valeur as string | undefined;
+      if (existant) return existant;
+      const id = crypto.randomUUID();
+      await db.meta.put({ cle: CLE_APPAREIL, valeur: id, maj: MAJ_DEFAUT });
+      return id;
     });
-    return new Depot(db);
+    const horloge = new Horloge(appareil);
+    // L'horloge repart après le plus grand `maj` connu (versions reçues d'appareils en avance comprises).
+    for (const t of [...TABLES_DONNEES, 'file_sync'] as const) {
+      await db.table(t).each((l: { maj?: string }) => { if (l.maj) horloge.observer(l.maj); });
+    }
+    return new Depot(db, horloge);
   }
 
-  async parametres(): Promise<Parametres> {
+  async appareilId(): Promise<string> {
+    return (await this.lireMeta<string>(CLE_APPAREIL))!;
+  }
+
+  /** Ajoute une entrée à la file d'envoi ; à appeler dans la transaction de la modification. */
+  private async enFile(table: NomTable, cle: string, maj: string): Promise<void> {
+    await this.db.file_sync.add({ table, cle, maj });
+  }
+
+  fileSync(): Promise<EntreeFile[]> { return this.db.file_sync.orderBy('n').toArray(); }
+
+  async retirerDeFile(ns: number[]): Promise<void> { await this.db.file_sync.bulkDelete(ns); }
+
+  /** Met en file tous les enregistrements synchronisables (premier envoi d'une officine). */
+  async toutMettreEnFile(): Promise<void> {
+    const { db } = this;
+    await db.transaction('rw', [db.parametres, db.comptes, db.categories, db.operations, db.ecritures, db.meta, db.file_sync], async () => {
+      const entrees: EntreeFile[] = [
+        ...(await db.parametres.toArray()).map((l) => ({ table: 'parametres' as const, cle: l.id, maj: l.maj })),
+        ...(await db.comptes.toArray()).map((l) => ({ table: 'comptes' as const, cle: l.numero, maj: l.maj })),
+        ...(await db.categories.toArray()).map((l) => ({ table: 'categories' as const, cle: l.id, maj: l.maj })),
+        ...(await db.operations.toArray()).map((l) => ({ table: 'operations' as const, cle: l.id, maj: l.maj })),
+        ...(await db.ecritures.toArray()).map((l) => ({ table: 'ecritures' as const, cle: l.id, maj: l.maj })),
+        ...(await db.meta.toArray()).filter((l) => META_SYNCHRONISEES.has(l.cle))
+          .map((l) => ({ table: 'meta' as const, cle: l.cle, maj: l.maj })),
+      ];
+      await db.file_sync.bulkAdd(entrees);
+    });
+  }
+
+  async parametres(): Promise<Stocke<Parametres>> {
     const { id: _id, ...p } = (await this.db.parametres.get('courant'))!;
     return p;
   }
 
   async enregistrerParametres(p: Parametres): Promise<void> {
-    await this.db.parametres.put({ ...p, id: 'courant' });
+    await this.db.transaction('rw', [this.db.parametres, this.db.file_sync], async () => {
+      const maj = this.horloge.suivant();
+      await this.db.parametres.put({ ...p, id: 'courant', maj });
+      await this.enFile('parametres', 'courant', maj);
+    });
   }
 
-  comptes(): Promise<Compte[]> { return this.db.comptes.toArray(); }
-  async enregistrerCompte(c: Compte): Promise<void> { await this.db.comptes.put(c); }
-  categories(): Promise<Categorie[]> { return this.db.categories.toArray(); }
-  async enregistrerCategorie(c: Categorie): Promise<void> { await this.db.categories.put(c); }
+  comptes(): Promise<Stocke<Compte>[]> { return this.db.comptes.toArray(); }
+
+  async enregistrerCompte(c: Compte): Promise<void> {
+    await this.db.transaction('rw', [this.db.comptes, this.db.file_sync], async () => {
+      const maj = this.horloge.suivant();
+      await this.db.comptes.put({ ...c, maj });
+      await this.enFile('comptes', c.numero, maj);
+    });
+  }
+
+  categories(): Promise<Stocke<Categorie>[]> { return this.db.categories.toArray(); }
+
+  async enregistrerCategorie(c: Categorie): Promise<void> {
+    await this.db.transaction('rw', [this.db.categories, this.db.file_sync], async () => {
+      const maj = this.horloge.suivant();
+      await this.db.categories.put({ ...c, maj });
+      await this.enFile('categories', c.id, maj);
+    });
+  }
 
   async lireMeta<T>(cle: string): Promise<T | undefined> {
     return (await this.db.meta.get(cle))?.valeur as T | undefined;
   }
 
   async ecrireMeta(cle: string, valeur: unknown): Promise<void> {
-    await this.db.meta.put({ cle, valeur });
+    await this.db.transaction('rw', [this.db.meta, this.db.file_sync], async () => {
+      const maj = this.horloge.suivant();
+      await this.db.meta.put({ cle, valeur, maj });
+      if (META_SYNCHRONISEES.has(cle)) await this.enFile('meta', cle, maj);
+    });
   }
 
   async dateCloture(): Promise<string | null> {
@@ -56,12 +127,12 @@ export class Depot {
     if (lireDate(jusquAu) !== jusquAu) {
       throw new ErreurSaisie('Date de clôture invalide : utilisez une date réelle au format AAAA-MM-JJ.');
     }
-    await this.db.transaction('rw', this.db.meta, async () => {
+    await this.db.transaction('rw', [this.db.meta, this.db.file_sync], async () => {
       const actuelle = await this.dateCloture();
       if (actuelle && jusquAu < actuelle) {
         throw new ErreurSaisie(`Une période clôturée ne peut pas être rouverte (clôture actuelle : ${formaterDate(actuelle)}).`);
       }
-      await this.db.meta.put({ cle: CLE_CLOTURE, valeur: jusquAu });
+      await this.ecrireMeta(CLE_CLOTURE, jusquAu);
     });
   }
 
@@ -77,45 +148,66 @@ export class Depot {
     return genererEcriture(op, { categories, parametres });
   }
 
-  async ajouterOperation(saisie: Omit<Operation, 'id'>): Promise<Operation> {
-    const op: Operation = { ...saisie, id: crypto.randomUUID() };
-    return this.db.transaction('rw', [this.db.operations, this.db.ecritures, this.db.categories, this.db.parametres, this.db.meta], async () => {
-      await this.verifierPeriode(op.date);
-      const ecriture = await this.ecritureDe(op);
-      await this.db.operations.add(op);
-      await this.db.ecritures.add(ecriture);
+  async ajouterOperation(saisie: Omit<Operation, 'id'>): Promise<Stocke<Operation>> {
+    const { db } = this;
+    return db.transaction('rw', [db.operations, db.ecritures, db.categories, db.parametres, db.meta, db.file_sync], async () => {
+      const id = crypto.randomUUID();
+      await this.verifierPeriode(saisie.date);
+      const ecriture = await this.ecritureDe({ ...saisie, id });
+      // L'opération et son écriture partagent le même `maj` : elles voyagent ensemble.
+      const maj = this.horloge.suivant();
+      const op = { ...saisie, id, maj };
+      await db.operations.add(op);
+      await db.ecritures.add({ ...ecriture, maj });
+      await this.enFile('operations', op.id, maj);
+      await this.enFile('ecritures', ecriture.id, maj);
       return op;
     });
   }
 
   async modifierOperation(op: Operation): Promise<void> {
-    await this.db.transaction('rw', [this.db.operations, this.db.ecritures, this.db.categories, this.db.parametres, this.db.meta], async () => {
-      const ancienne = await this.db.operations.get(op.id);
+    const { db } = this;
+    await db.transaction('rw', [db.operations, db.ecritures, db.categories, db.parametres, db.meta, db.file_sync], async () => {
+      const ancienne = await db.operations.get(op.id);
       if (!ancienne) throw new ErreurSaisie('Opération introuvable.');
       await this.verifierPeriode(ancienne.date, op.date);
       const nouvelle = await this.ecritureDe(op); // valide aussi la saisie (tiers obligatoire, etc.)
-      const existantes = await this.db.ecritures.where('operationId').equals(op.id).toArray();
+      const existantes = await db.ecritures.where('operationId').equals(op.id).toArray();
       // Seuls libellé ou tiers changent : on garde les lignes d'origine (TVA de l'époque), libellé mis à jour.
-      const ecriture = memeImputation(ancienne, op) && existantes.length === 1
+      const base = memeImputation(ancienne, op) && existantes.length === 1
         ? { ...existantes[0], libelle: op.libelle }
         : nouvelle;
-      await this.db.ecritures.where('operationId').equals(op.id).delete();
-      await this.db.operations.put(op);
-      await this.db.ecritures.add(ecriture);
+      const maj = this.horloge.suivant();
+      // Identifiant d'écriture stable : un seul enregistrement par opération, côté serveur aussi.
+      const ecriture = { ...base, id: existantes[0]?.id ?? base.id, maj };
+      for (const e of existantes.filter((e) => e.id !== ecriture.id)) {
+        await db.ecritures.delete(e.id);
+        await this.enFile('ecritures', e.id, maj);
+      }
+      await db.operations.put({ ...op, maj });
+      await db.ecritures.put(ecriture);
+      await this.enFile('operations', op.id, maj);
+      await this.enFile('ecritures', ecriture.id, maj);
     });
   }
 
   async supprimerOperation(id: string): Promise<void> {
-    await this.db.transaction('rw', [this.db.operations, this.db.ecritures, this.db.meta], async () => {
-      const op = await this.db.operations.get(id);
+    const { db } = this;
+    await db.transaction('rw', [db.operations, db.ecritures, db.meta, db.file_sync], async () => {
+      const op = await db.operations.get(id);
       if (!op) return;
       await this.verifierPeriode(op.date);
-      await this.db.ecritures.where('operationId').equals(id).delete();
-      await this.db.operations.delete(id);
+      const maj = this.horloge.suivant();
+      for (const e of await db.ecritures.where('operationId').equals(id).toArray()) {
+        await db.ecritures.delete(e.id);
+        await this.enFile('ecritures', e.id, maj);
+      }
+      await db.operations.delete(id);
+      await this.enFile('operations', id, maj);
     });
   }
 
-  async operations(filtre: { du?: string; au?: string; type?: TypeOperation } = {}): Promise<Operation[]> {
+  async operations(filtre: { du?: string; au?: string; type?: TypeOperation } = {}): Promise<Stocke<Operation>[]> {
     const { du, au, type } = filtre;
     const liste = await this.db.operations.toArray();
     return liste
@@ -123,15 +215,21 @@ export class Depot {
       .sort((a, b) => a.date.localeCompare(b.date));
   }
 
-  ecritures(): Promise<Ecriture[]> { return this.db.ecritures.toArray(); }
+  ecritures(): Promise<Stocke<Ecriture>[]> { return this.db.ecritures.toArray(); }
 
   async enregistrerOuverture(soldes: SoldeOuverture[], date: string): Promise<{ ecart: Montant }> {
     const { ecriture, ecart } = ecritureOuverture(soldes, date);
-    await this.db.transaction('rw', [this.db.ecritures, this.db.meta], async () => {
-      const anciennes = await this.db.ecritures.where('journal').equals('AN').toArray();
+    const { db } = this;
+    await db.transaction('rw', [db.ecritures, db.meta, db.file_sync], async () => {
+      const anciennes = await db.ecritures.where('journal').equals('AN').toArray();
       await this.verifierPeriode(date, ...anciennes.map((e) => e.date));
-      await this.db.ecritures.where('journal').equals('AN').delete();
-      await this.db.ecritures.add(ecriture);
+      const maj = this.horloge.suivant();
+      for (const e of anciennes) {
+        await db.ecritures.delete(e.id);
+        await this.enFile('ecritures', e.id, maj);
+      }
+      await db.ecritures.add({ ...ecriture, maj });
+      await this.enFile('ecritures', ecriture.id, maj);
     });
     return { ecart };
   }
@@ -146,7 +244,7 @@ export class Depot {
     return (await this.db.operations.count()) === 0 && (await this.db.ecritures.count()) === 0;
   }
 
-  /** Contenu brut de toutes les tables, pour la sauvegarde. */
+  /** Contenu brut de toutes les tables (`maj` compris, file d'envoi exclue), pour la sauvegarde. */
   async exporterTout(): Promise<DonneesDepot> {
     const { db } = this;
     return db.transaction('r', [db.parametres, db.comptes, db.categories, db.operations, db.ecritures, db.meta], async () => ({
@@ -159,27 +257,41 @@ export class Depot {
     }));
   }
 
-  /** Remplace tout le contenu (ids conservés) en une seule transaction. Refuse un dépôt non vide. */
-  async importerTout(d: DonneesDepot): Promise<void> {
+  /**
+   * Remplace tout le contenu (ids et `maj` conservés) en une seule transaction. Refuse un dépôt non vide.
+   * Rien n'est mis en file ; les clés propres à l'appareil (identifiant, synchronisation) restent celles d'ici.
+   */
+  async importerTout(d: DonneesImportees): Promise<void> {
     const { db } = this;
+    // Une sauvegarde du plan 1 n'a pas de `maj` : on en pose un, comme la migration.
+    const avecMaj = <T extends { maj?: string }>(l: T[]) => l.map((r) => {
+      if (r.maj) this.horloge.observer(r.maj);
+      return { ...r, maj: r.maj ?? this.horloge.suivant() };
+    });
     await db.transaction('rw', [db.parametres, db.comptes, db.categories, db.operations, db.ecritures, db.meta], async () => {
       if (!(await this.estVide())) throw new ErreurSaisie('Restauration impossible : le dépôt est non vide.');
+      const locales = (await db.meta.toArray()).filter((m) => CLES_APPAREIL.has(m.cle));
       await Promise.all([db.parametres.clear(), db.comptes.clear(), db.categories.clear(), db.meta.clear()]);
-      await db.parametres.bulkPut(d.parametres);
-      await db.comptes.bulkPut(d.comptes);
-      await db.categories.bulkPut(d.categories);
-      await db.operations.bulkPut(d.operations);
-      await db.ecritures.bulkPut(d.ecritures);
-      await db.meta.bulkPut(d.meta);
+      await db.parametres.bulkPut(avecMaj(d.parametres));
+      await db.comptes.bulkPut(avecMaj(d.comptes));
+      await db.categories.bulkPut(avecMaj(d.categories));
+      await db.operations.bulkPut(avecMaj(d.operations));
+      await db.ecritures.bulkPut(avecMaj(d.ecritures));
+      await db.meta.bulkPut([...avecMaj(d.meta.filter((m) => !CLES_APPAREIL.has(m.cle))), ...locales]);
     });
   }
 }
 
 export interface DonneesDepot {
   parametres: LigneParametres[];
-  comptes: Compte[];
-  categories: Categorie[];
-  operations: Operation[];
-  ecritures: Ecriture[];
+  comptes: Stocke<Compte>[];
+  categories: Stocke<Categorie>[];
+  operations: Stocke<Operation>[];
+  ecritures: Stocke<Ecriture>[];
   meta: Meta[];
 }
+
+/** Contenu restaurable : `maj` peut manquer (sauvegarde antérieure à la synchronisation). */
+export type DonneesImportees = {
+  [T in keyof DonneesDepot]: (Omit<DonneesDepot[T][number], 'maj'> & { maj?: string })[];
+};

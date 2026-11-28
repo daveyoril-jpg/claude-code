@@ -1,16 +1,24 @@
-import Dexie, { type EntityTable } from 'dexie';
+import Dexie, { type EntityTable, type Transaction } from 'dexie';
 import type { Categorie, Compte, Ecriture, Operation, Parametres } from '../domain/types';
+import { Horloge, type EntreeFile, type NomTable } from '../sync/horloge';
 
-export type Meta = { cle: string; valeur: unknown };
-export type LigneParametres = Parametres & { id: 'courant' };
+/** Un enregistrement stocké porte son horodatage logique de dernière modification. */
+export type Stocke<T> = T & { maj: string };
+
+export type Meta = Stocke<{ cle: string; valeur: unknown }>;
+export type LigneParametres = Stocke<Parametres & { id: 'courant' }>;
+
+export const TABLES_DONNEES: NomTable[] = ['parametres', 'comptes', 'categories', 'operations', 'ecritures', 'meta'];
+export const CLE_APPAREIL = 'appareilId';
 
 export class BaseOfficine extends Dexie {
   parametres!: EntityTable<LigneParametres, 'id'>;
-  comptes!: EntityTable<Compte, 'numero'>;
-  categories!: EntityTable<Categorie, 'id'>;
-  operations!: EntityTable<Operation, 'id'>;
-  ecritures!: EntityTable<Ecriture, 'id'>;
+  comptes!: EntityTable<Stocke<Compte>, 'numero'>;
+  categories!: EntityTable<Stocke<Categorie>, 'id'>;
+  operations!: EntityTable<Stocke<Operation>, 'id'>;
+  ecritures!: EntityTable<Stocke<Ecriture>, 'id'>;
   meta!: EntityTable<Meta, 'cle'>;
+  file_sync!: EntityTable<EntreeFile, 'n'>;
 
   constructor(nom: string) {
     super(nom);
@@ -21,6 +29,23 @@ export class BaseOfficine extends Dexie {
       operations: 'id, date, type',
       ecritures: 'id, operationId, journal, date',
       meta: 'cle',
+    });
+    this.version(2).stores({ file_sync: '++n, table, cle' }).upgrade(poserMaj);
+  }
+}
+
+/** Migration du plan 1 : crée l'identifiant d'appareil et pose `maj` sur toutes les lignes existantes. */
+async function poserMaj(tx: Transaction): Promise<void> {
+  const meta = tx.table('meta');
+  let appareil = (await meta.get(CLE_APPAREIL))?.valeur as string | undefined;
+  if (!appareil) {
+    appareil = crypto.randomUUID();
+    await meta.put({ cle: CLE_APPAREIL, valeur: appareil });
+  }
+  const horloge = new Horloge(appareil);
+  for (const t of TABLES_DONNEES) {
+    await tx.table(t).toCollection().modify((ligne: { maj?: string }) => {
+      if (!ligne.maj) ligne.maj = horloge.suivant();
     });
   }
 }
