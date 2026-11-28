@@ -230,6 +230,18 @@ begin
   perform tests.refus_attendu(tests.x(),
     '[{"table":"ecritures","cle":"an-1","maj":"000000000000032-0001-c","donnees":null}]',
     '[{"table":"ecritures","cle":"an-1","motif":"role_insuffisant"}]', 'C ne supprime pas l''écriture d''ouverture');
+  -- Ni l'écraser en la rattachant à une opération (refus de groupe : l'opération aussi).
+  perform tests.refus_attendu(tests.x(),
+    '[{"table":"operations","cle":"op-x","maj":"000000000000032-0002-c","donnees":{"date":"2026-01-01"}},
+      {"table":"ecritures","cle":"an-1","maj":"000000000000032-0002-c","donnees":{"date":"2026-01-01","operationId":"op-x","journal":"AN"}}]',
+    '[{"table":"operations","cle":"op-x","motif":"role_insuffisant"},
+      {"table":"ecritures","cle":"an-1","motif":"role_insuffisant"}]',
+    'C n''écrase pas l''écriture d''ouverture stockée');
+  perform tests.verifier(
+    (select maj = '000000000000010-0002-a' and donnees->>'operationId' is null and donnees->>'journal' = 'AN'
+       from enregistrements where officine_id = tests.x() and cle = 'an-1')
+      and not exists (select 1 from enregistrements where cle = 'op-x'),
+    'l''écriture d''ouverture stockée est inchangée');
   perform tests.refus_attendu(tests.x(),
     '[{"table":"ecritures","cle":"ec-inconnue","maj":"999999999999999-0000-c","donnees":null}]',
     '[]', 'supprimer une écriture inconnue est sans effet');

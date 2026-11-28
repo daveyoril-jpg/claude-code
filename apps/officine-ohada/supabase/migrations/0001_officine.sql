@@ -307,6 +307,8 @@ begin
         motif := 'role_insuffisant';
       elsif t = 'ecritures' and d is not null and d->>'operationId' is null then
         motif := 'role_insuffisant'; -- écriture sans opération (bilan d'ouverture)
+      elsif t = 'ecritures' and d is not null and existe and stocke.donnees->>'operationId' is null then
+        motif := 'role_insuffisant'; -- ne remplace pas une écriture sans opération stockée
       elsif t = 'ecritures' and d is null then
         if not existe then
           ignore := true; -- rien à supprimer : sans effet
