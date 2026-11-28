@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "test:sql": "bash scripts/tester-sql.sh"
   },
   "dependencies": {
     "dexie": "^4.4.7",
