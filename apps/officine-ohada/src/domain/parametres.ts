@@ -1,0 +1,29 @@
+import type { Montant } from './montant';
+import type { Parametres } from './types';
+
+export function parametresParDefaut(annee: number): Parametres {
+  return {
+    pays: 'GA',
+    forme: 'entreprise_individuelle',
+    regime: 'reel_simplifie',
+    systeme: 'SMT',
+    seuilSMT: 60_000_000,
+    tauxTVA: 18,
+    tvaMedicaments: {
+      statut: 'exonere',
+      aVerifier: true,
+      source: 'Loi de finances 2026 (n° 041/2025) — fin d’exonération signalée par Deloitte, à confirmer auprès de la DGI',
+    },
+    modesPaiement: [
+      { id: 'especes', libelle: 'Espèces', compte: '571' },
+      { id: 'airtel', libelle: 'Airtel Money', compte: '5521' },
+      { id: 'banque', libelle: 'Banque', compte: '521' },
+    ],
+    exercice: { debut: `${annee}-01-01`, fin: `${annee}-12-31` },
+  };
+}
+
+/** SMT si le CA HT est strictement inférieur au seuil, sinon système normal. */
+export function proposerSysteme(caHT: Montant, p: Parametres): 'SMT' | 'normal' {
+  return caHT < p.seuilSMT ? 'SMT' : 'normal';
+}
