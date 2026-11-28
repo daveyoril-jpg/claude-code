@@ -1,4 +1,4 @@
-import { BaseOfficine } from './db';
+import { BaseOfficine, type LigneParametres, type Meta } from './db';
 import { ErreurSaisie, genererEcriture } from '../domain/ecritures';
 import { categoriesParDefaut } from '../domain/categories';
 import { ecritureOuverture, type SoldeOuverture } from '../domain/ouverture';
@@ -127,4 +127,46 @@ export class Depot {
     const ops = await this.db.operations.toArray();
     return new Set(ops.map((o) => o.empreinteImport).filter((e): e is string => !!e));
   }
+
+  /** Dépôt « non vide » : au moins une opération ou une écriture (les valeurs par défaut ne comptent pas). */
+  async estVide(): Promise<boolean> {
+    return (await this.db.operations.count()) === 0 && (await this.db.ecritures.count()) === 0;
+  }
+
+  /** Contenu brut de toutes les tables, pour la sauvegarde. */
+  async exporterTout(): Promise<DonneesDepot> {
+    const { db } = this;
+    return {
+      parametres: await db.parametres.toArray(),
+      comptes: await db.comptes.toArray(),
+      categories: await db.categories.toArray(),
+      operations: await db.operations.toArray(),
+      ecritures: await db.ecritures.toArray(),
+      meta: await db.meta.toArray(),
+    };
+  }
+
+  /** Remplace tout le contenu (ids conservés) en une seule transaction. Refuse un dépôt non vide. */
+  async importerTout(d: DonneesDepot): Promise<void> {
+    const { db } = this;
+    await db.transaction('rw', [db.parametres, db.comptes, db.categories, db.operations, db.ecritures, db.meta], async () => {
+      if (!(await this.estVide())) throw new ErreurSaisie('Restauration impossible : le dépôt est non vide.');
+      await Promise.all([db.parametres.clear(), db.comptes.clear(), db.categories.clear(), db.meta.clear()]);
+      await db.parametres.bulkPut(d.parametres);
+      await db.comptes.bulkPut(d.comptes);
+      await db.categories.bulkPut(d.categories);
+      await db.operations.bulkPut(d.operations);
+      await db.ecritures.bulkPut(d.ecritures);
+      await db.meta.bulkPut(d.meta);
+    });
+  }
+}
+
+export interface DonneesDepot {
+  parametres: LigneParametres[];
+  comptes: Compte[];
+  categories: Categorie[];
+  operations: Operation[];
+  ecritures: Ecriture[];
+  meta: Meta[];
 }
