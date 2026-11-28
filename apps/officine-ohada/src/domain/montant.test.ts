@@ -1,0 +1,34 @@
+import { describe, expect, it } from 'vitest';
+import { formaterDate, formaterMontant, lireDate, lireMontant } from './montant';
+
+describe('montants XAF', () => {
+  it('formate avec espaces insécables et suffixe FCFA', () => {
+    expect(formaterMontant(1250000)).toBe('1\u00a0250\u00a0000\u00a0FCFA');
+    expect(formaterMontant(0)).toBe('0\u00a0FCFA');
+  });
+  it('lit les montants', () => {
+    expect(lireMontant('1 250 000')).toBe(1250000);
+    expect(lireMontant('1 250 000')).toBe(1250000);
+    expect(lireMontant('1.250.000')).toBe(1250000);
+    expect(lireMontant('1250000 FCFA')).toBe(1250000);
+    expect(lireMontant(15000)).toBe(15000);
+    expect(lireMontant('abc')).toBeNull();
+    expect(lireMontant('12,5')).toBeNull();
+    expect(lireMontant(12.5)).toBeNull();
+    expect(lireMontant('')).toBeNull();
+  });
+});
+
+describe('dates', () => {
+  it('lit les dates', () => {
+    expect(lireDate('05/03/2026')).toBe('2026-03-05');
+    expect(lireDate('05-03-2026')).toBe('2026-03-05');
+    expect(lireDate(46086)).toBe('2026-03-05');
+    expect(lireDate('2026-03-05')).toBe('2026-03-05');
+    expect(lireDate('31/02/2026')).toBeNull();
+    expect(lireDate('n/a')).toBeNull();
+  });
+  it('formate les dates', () => {
+    expect(formaterDate('2026-03-05')).toBe('05/03/2026');
+  });
+});
