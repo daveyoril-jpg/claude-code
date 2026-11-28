@@ -7,6 +7,7 @@ import { parametresParDefaut } from '../domain/parametres';
 import { planComptableParDefaut } from '../domain/plan-comptable';
 import type { Categorie, Compte, Ecriture, Operation, Parametres, TypeOperation } from '../domain/types';
 import { Horloge, MAJ_DEFAUT, type EntreeFile, type NomTable } from '../sync/horloge';
+import type { Changement } from '../sync/serveur';
 
 const CLE_CLOTURE = 'dateCloture';
 const CLE_INITIALISE = 'initialise';
@@ -56,6 +57,74 @@ export class Depot {
   fileSync(): Promise<EntreeFile[]> { return this.db.file_sync.orderBy('n').toArray(); }
 
   async retirerDeFile(ns: number[]): Promise<void> { await this.db.file_sync.bulkDelete(ns); }
+
+  /**
+   * Changements à envoyer, un par (table, clé), dans l'ordre de la file. `donnees` = version courante
+   * (avec son `maj`) ou `null` si l'enregistrement n'existe plus ; `ns` = entrées de file couvertes.
+   */
+  async changementsEnFile(): Promise<{ changement: Changement; ns: number[] }[]> {
+    const { db } = this;
+    return db.transaction('r', [...TABLES_DONNEES.map((t) => db.table(t)), db.file_sync], async () => {
+      const groupes = new Map<string, { table: NomTable; cle: string; maj: string; ns: number[] }>();
+      for (const e of await db.file_sync.orderBy('n').toArray()) {
+        const k = `${e.table}\u0000${e.cle}`;
+        const g = groupes.get(k);
+        if (!g) groupes.set(k, { table: e.table, cle: e.cle, maj: e.maj, ns: [e.n!] });
+        else {
+          g.ns.push(e.n!);
+          if (e.maj > g.maj) g.maj = e.maj;
+        }
+      }
+      const resultat: { changement: Changement; ns: number[] }[] = [];
+      for (const { table, cle, maj, ns } of groupes.values()) {
+        const courant = (await db.table(table).get(cle)) as { maj: string } | undefined;
+        resultat.push({
+          changement: courant ? { table, cle, maj: courant.maj, donnees: courant } : { table, cle, maj, donnees: null },
+          ns,
+        });
+      }
+      return resultat;
+    });
+  }
+
+  /**
+   * Applique des versions reçues du serveur, en une transaction, sans rien mettre en file.
+   * Une version locale au `maj` supérieur ou égal l'emporte. Une opération et ses écritures de même `maj`
+   * sont appliquées ou ignorées ensemble, selon l'opération locale. Pas de verrou de période :
+   * le serveur l'a déjà appliqué. Seule la clé meta `dateCloture` est acceptée.
+   */
+  async appliquerDistants(changements: Changement[]): Promise<void> {
+    const { db } = this;
+    const acceptes = changements.filter((c) => TABLES_DONNEES.includes(c.table)
+      && (c.table !== 'meta' || META_SYNCHRONISEES.has(c.cle)));
+    await db.transaction('rw', TABLES_DONNEES.map((t) => db.table(t)), async () => {
+      const estPlusRecent = async (c: Changement) => {
+        const local = (await db.table(c.table).get(c.cle)) as { maj: string } | undefined;
+        return !local || c.maj > local.maj;
+      };
+      // Décision de chaque opération, prise avant toute écriture : ses écritures la suivent.
+      const operations = new Map<string, { maj: string; appliquer: boolean }>();
+      for (const c of acceptes) {
+        if (c.table === 'operations') operations.set(c.cle, { maj: c.maj, appliquer: await estPlusRecent(c) });
+      }
+      for (const c of acceptes) {
+        this.horloge.observer(c.maj);
+        let appliquer: boolean;
+        if (c.table === 'operations') appliquer = operations.get(c.cle)!.appliquer;
+        else if (c.table === 'ecritures') {
+          const local = await db.ecritures.get(c.cle);
+          const opId = ((c.donnees as Ecriture | null) ?? local)?.operationId;
+          const unite = opId ? operations.get(opId) : undefined;
+          appliquer = unite && unite.maj === c.maj ? unite.appliquer : await estPlusRecent(c);
+        } else appliquer = await estPlusRecent(c);
+        if (!appliquer) continue;
+        const table = db.table(c.table);
+        if (c.donnees === null) await table.delete(c.cle);
+        // La clé et le `maj` du changement font foi, quel que soit le contenu reçu.
+        else await table.put({ ...(c.donnees as object), [table.schema.primKey.keyPath as string]: c.cle, maj: c.maj });
+      }
+    });
+  }
 
   /** Met en file tous les enregistrements synchronisables (premier envoi d'une officine). */
   async toutMettreEnFile(): Promise<void> {
