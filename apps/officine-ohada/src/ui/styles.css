@@ -21,6 +21,12 @@ body {
 }
 
 h1 { font-size: 1.4rem; margin: 0 0 1rem; color: var(--vert-fonce); }
+.entete { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.5rem; margin-bottom: 1rem; }
+.entete h1 { margin: 0; }
+.etat-sync { font-size: 0.85rem; font-weight: 600; padding: 0.2rem 0.6rem; border-radius: 999px; background: var(--carte); border: 1px solid var(--bordure); color: var(--texte-doux); }
+.etat-sync.synchronise { color: var(--vert-fonce); border-color: var(--vert); }
+.etat-sync.hors_ligne { color: #7a5a00; border-color: #e0b84a; }
+button.erreur-sync { font: inherit; font-size: 0.85rem; font-weight: 600; min-height: 44px; cursor: pointer; color: #fff; background: #b3261e; border-color: #b3261e; }
 h2 { font-size: 1rem; margin: 0; font-weight: 600; color: var(--texte-doux); }
 .sous-titre { margin: 1.5rem 0 0.5rem; }
 

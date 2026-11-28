@@ -6,7 +6,10 @@ import { Importer } from './Importer';
 import { Comptabilite } from './Comptabilite';
 import { Ouverture } from './Ouverture';
 import { Parametres } from './Parametres';
-import { Navigation, ROUTES, useRoute } from './navigation';
+import { Compte } from './Compte';
+import { EtatSync } from './EtatSync';
+import { accessible, Navigation, ROUTES, useRoute } from './navigation';
+import { useSync } from './SyncContext';
 import './styles.css';
 
 /** Écran provisoire, remplacé par les vrais écrans (tâches 10 à 12). */
@@ -16,21 +19,27 @@ export function EnConstruction({ titre }: { titre: string }) {
 
 export function App() {
   const chemin = useRoute();
+  const { role } = useSync();
   const route = ROUTES.find((r) => r.chemin === chemin)!;
   const contenu: ReactNode =
-    chemin === '/' ? <Accueil />
+    !accessible(chemin, role) ? <p className="carte" role="alert">Accès réservé au propriétaire et au comptable</p>
+    : chemin === '/' ? <Accueil />
     : chemin === '/saisir' ? <Saisir />
     : chemin === '/operations' ? <Operations />
     : chemin === '/importer' ? <Importer />
     : chemin === '/comptabilite' ? <Comptabilite />
     : chemin === '/ouverture' ? <Ouverture />
     : chemin === '/parametres' ? <Parametres />
+    : chemin === '/compte' ? <Compte />
     : <EnConstruction titre={route.titre} />;
   return (
     <div className="coque">
       <Navigation chemin={chemin} />
       <main className="contenu">
-        <h1>{route.titre}</h1>
+        <header className="entete">
+          <h1>{route.titre}</h1>
+          <EtatSync />
+        </header>
         {contenu}
       </main>
     </div>

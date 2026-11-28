@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useDepot, useStockagePersistant, useVersion } from './DepotContext';
+import { useSync } from './SyncContext';
 import { balance } from '../domain/balance';
 import { formaterMontant, type Montant } from '../domain/montant';
 import type { Operation, TypeOperation } from '../domain/types';
@@ -23,6 +24,7 @@ export function Accueil() {
   const depot = useDepot();
   const { version } = useVersion();
   const stockagePersistant = useStockagePersistant();
+  const { role } = useSync();
   const [chiffres, setChiffres] = useState<Chiffres | null>(null);
 
   useEffect(() => {
@@ -88,8 +90,13 @@ export function Accueil() {
         ))}
       </div>
       <p className="liens">
-        <a className="bouton" href="#/ouverture">Soldes d'ouverture</a>
-        <a className="bouton" href="#/parametres">Paramètres</a>
+        {role !== 'saisie' && (
+          <>
+            <a className="bouton" href="#/ouverture">Soldes d'ouverture</a>
+            <a className="bouton" href="#/parametres">Paramètres</a>
+          </>
+        )}
+        <a className="bouton secondaire" href="#/compte">Compte et synchronisation</a>
       </p>
     </>
   );

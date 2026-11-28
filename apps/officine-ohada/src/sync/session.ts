@@ -108,3 +108,14 @@ export async function rejoindreOfficine(client: ClientSupabase, code: string): P
   const { data } = await appeler(() => client.rpc('rejoindre_officine', { code }));
   return data as string;
 }
+
+/** Membres d'une officine (lisibles par ses membres) ; l'e-mail des autres n'est pas exposé. */
+export async function listerMembres(
+  client: ClientSupabase,
+  officineId: string,
+): Promise<{ userId: string; role: Role }[]> {
+  const { data } = await appeler(() =>
+    client.from('membres').select('user_id, role').eq('officine_id', officineId),
+  );
+  return (data ?? []).map((m) => ({ userId: m.user_id as string, role: m.role as Role }));
+}

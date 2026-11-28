@@ -8,6 +8,7 @@ import {
   creerInvitation,
   creerOfficine,
   lireSession,
+  listerMembres,
   rejoindreOfficine,
   seConnecter,
   seDeconnecter,
@@ -288,5 +289,16 @@ describe('session', () => {
       rpc: { data: null, error: { message: 'invitation_invalide', status: 400 } },
     });
     await expect(rejoindreOfficine(client, 'x')).rejects.toThrow('Code invalide ou expiré');
+  });
+
+  it('listerMembres lit les membres de l\'officine', async () => {
+    const { client, appels } = clientFactice({
+      tables: { membres: { data: [{ user_id: 'u1', role: 'proprietaire' }, { user_id: 'u2', role: 'saisie' }], error: null } },
+    });
+    expect(await listerMembres(client, 'off-1')).toEqual([
+      { userId: 'u1', role: 'proprietaire' },
+      { userId: 'u2', role: 'saisie' },
+    ]);
+    expect(appels.requetes[0]).toEqual({ table: 'membres', ops: [['select', 'user_id, role'], ['eq', 'officine_id', 'off-1']] });
   });
 });

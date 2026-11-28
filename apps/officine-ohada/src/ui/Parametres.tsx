@@ -43,6 +43,7 @@ export function Parametres() {
       <CategoriesComptes categories={categories} comptes={comptes} />
       <Cloture />
       <Sauvegarde />
+      <p className="liens"><a className="bouton secondaire" href="#/compte">Compte et synchronisation</a></p>
     </div>
   );
 }
