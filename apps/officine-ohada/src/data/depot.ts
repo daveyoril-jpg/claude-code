@@ -88,19 +88,28 @@ export class Depot {
   }
 
   /**
-   * Applique des versions reçues du serveur, en une transaction, sans rien mettre en file.
-   * Une version locale au `maj` supérieur ou égal l'emporte. Une opération et ses écritures de même `maj`
+   * Applique des versions reçues du serveur, en une transaction, sans rien mettre en file ; renvoie le nombre
+   * de changements appliqués. Une version locale au `maj` supérieur ou égal l'emporte, y compris une
+   * suppression encore en file. Une opération et ses écritures de même `maj`
    * sont appliquées ou ignorées ensemble, selon l'opération locale. Pas de verrou de période :
    * le serveur l'a déjà appliqué. Seule la clé meta `dateCloture` est acceptée.
    */
-  async appliquerDistants(changements: Changement[]): Promise<void> {
+  async appliquerDistants(changements: Changement[]): Promise<number> {
     const { db } = this;
     const acceptes = changements.filter((c) => TABLES_DONNEES.includes(c.table)
       && (c.table !== 'meta' || META_SYNCHRONISEES.has(c.cle)));
-    await db.transaction('rw', TABLES_DONNEES.map((t) => db.table(t)), async () => {
-      const estPlusRecent = async (c: Changement) => {
+    let appliques = 0;
+    await db.transaction('rw', [...TABLES_DONNEES.map((t) => db.table(t)), db.file_sync], async () => {
+      // Version locale : l'enregistrement, ou à défaut une suppression en attente d'envoi (son plus grand `maj`).
+      const majLocal = async (c: Changement): Promise<string | undefined> => {
         const local = (await db.table(c.table).get(c.cle)) as { maj: string } | undefined;
-        return !local || c.maj > local.maj;
+        if (local) return local.maj;
+        const enAttente = await db.file_sync.where('cle').equals(c.cle).filter((e) => e.table === c.table).toArray();
+        return enAttente.reduce<string | undefined>((m, e) => (!m || e.maj > m ? e.maj : m), undefined);
+      };
+      const estPlusRecent = async (c: Changement) => {
+        const local = await majLocal(c);
+        return !local || c.maj > local;
       };
       // Décision de chaque opération, prise avant toute écriture : ses écritures la suivent.
       const operations = new Map<string, { maj: string; appliquer: boolean }>();
@@ -122,8 +131,10 @@ export class Depot {
         if (c.donnees === null) await table.delete(c.cle);
         // La clé et le `maj` du changement font foi, quel que soit le contenu reçu.
         else await table.put({ ...(c.donnees as object), [table.schema.primKey.keyPath as string]: c.cle, maj: c.maj });
+        appliques += 1;
       }
     });
+    return appliques;
   }
 
   /** Met en file tous les enregistrements synchronisables (premier envoi d'une officine). */

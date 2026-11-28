@@ -17,6 +17,7 @@ export async function synchroniser(
   serveur: ServeurDistant,
   officineId: string,
 ): Promise<{ envoyes: number; recus: number }> {
+  // `recus` = changements réellement appliqués (ni nos propres versions renvoyées, ni les versions perdantes).
   let envoyes = 0;
   for (const lot of lotsEnvoi(await depot.changementsEnFile())) {
     await serveur.envoyer(officineId, lot.map((e) => e.changement));
@@ -29,10 +30,9 @@ export async function synchroniser(
   for (;;) {
     const r = await serveur.recevoir(officineId, curseur, LOT_RECEPTION);
     if (r.changements.length === 0) break;
-    await depot.appliquerDistants(r.changements);
+    recus += await depot.appliquerDistants(r.changements);
     curseur = r.curseur;
     await depot.ecrireMeta(CLE_CURSEUR, curseur);
-    recus += r.changements.length;
   }
   return { envoyes, recus };
 }

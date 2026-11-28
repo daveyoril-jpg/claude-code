@@ -25,7 +25,12 @@ class ServeurEspion implements ServeurDistant {
   appelsRecevoir = 0;
   constructor(
     readonly interne: ServeurMemoire,
-    private readonly options: { limite?: number; echecRecevoir?: number; pendantEnvoi?: () => Promise<void> } = {},
+    private readonly options: {
+      limite?: number;
+      echecRecevoir?: number;
+      pendantEnvoi?: () => Promise<void>;
+      pendantRecevoir?: () => Promise<void>;
+    } = {},
   ) {}
   async envoyer(officineId: string, changements: Changement[]): Promise<void> {
     this.lots.push(changements);
@@ -37,6 +42,9 @@ class ServeurEspion implements ServeurDistant {
   async recevoir(officineId: string, curseur: number | null, limite: number) {
     this.appelsRecevoir += 1;
     if (this.appelsRecevoir === this.options.echecRecevoir) throw new ErreurReseau();
+    const action = this.options.pendantRecevoir;
+    this.options.pendantRecevoir = undefined;
+    if (action) await action();
     return this.interne.recevoir(officineId, curseur, this.options.limite ?? limite);
   }
 }
@@ -63,7 +71,7 @@ afterEach(() => {
 describe('synchroniser', () => {
   it("envoie une vente du téléphone, l'ordinateur la reçoit avec son écriture", async () => {
     const op = await tel.ajouterOperation(vente);
-    expect(await sync(tel)).toEqual({ envoyes: 2, recus: 2 }); // ses propres versions reviennent, ignorées
+    expect(await sync(tel)).toEqual({ envoyes: 2, recus: 0 }); // ses propres versions reviennent, ignorées
     expect(await tel.fileSync()).toHaveLength(0);
     expect(await sync(ordi)).toEqual({ envoyes: 0, recus: 2 });
     const [recue] = await ordi.operations();
@@ -125,6 +133,25 @@ describe('synchroniser', () => {
     }
   });
 
+  it("une suppression en file l'emporte sur une version distante plus ancienne reçue entre-temps", async () => {
+    const op = await tel.ajouterOperation(vente);
+    await sync(tel);
+    await sync(ordi);
+    await ordi.modifierOperation({ ...op, libelle: 'Ordi' }); // t2
+    await sync(ordi); // le serveur tient la version t2
+    // tel envoie (rien), puis supprime (t3) juste avant de tirer la version t2
+    const espion = new ServeurEspion(serveur, { pendantRecevoir: () => tel.supprimerOperation(op.id) });
+    expect((await synchroniser(tel, espion, 'off1')).recus).toBe(0);
+    expect(await tel.operations()).toHaveLength(0);
+    expect(await tel.ecritures()).toHaveLength(0);
+    await sync(tel);
+    await sync(ordi);
+    for (const d of [tel, ordi]) {
+      expect((await d.operations()).filter((o) => o.id === op.id)).toHaveLength(0);
+      expect((await d.ecritures()).filter((e) => e.operationId === op.id)).toHaveLength(0);
+    }
+  });
+
   it('Review Focus 4 : coupure réseau, la file reste, renvoi sans doublon côté serveur', async () => {
     await tel.ajouterOperation(vente);
     await tel.ajouterOperation({ ...vente, date: '2026-03-06' });
@@ -153,6 +180,7 @@ describe('synchroniser', () => {
     expect((await ordi.operations()).length + (await ordi.ecritures()).length).toBe(2);
     const reprise = new ServeurEspion(serveur, { limite: 2 });
     expect(await synchroniser(ordi, reprise, 'off1')).toEqual({ envoyes: 0, recus: 4 });
+    expect((await synchroniser(ordi, new ServeurEspion(serveur), 'off1')).recus).toBe(0);
     expect(await ordi.operations()).toHaveLength(3);
     expect(await ordi.ecritures()).toHaveLength(3);
     expect(reprise.appelsRecevoir).toBe(3); // 2 + 2 puis lot vide
