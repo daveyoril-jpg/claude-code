@@ -60,4 +60,20 @@ describe('import Excel', () => {
     expect(csv.lignes).toHaveLength(1);
     expect(csv.lignes[0]).toEqual(['05/03/2026', '1000']);
   });
+
+  it('garde deux lignes identiques du même fichier, et les détecte au réimport', () => {
+    const lg = [1, 2].map(() => ['05/03/2026', 'Vente', 'Vente de médicaments', 2000]);
+    const corr2 = { date: 0, libelle: 1, categorie: 2, montant: 3 };
+    const r = convertirLignes(lg, corr2, { ...ref, dejaImportees: new Set() });
+    expect(r.valides).toHaveLength(2);
+    expect(r.doublons).toHaveLength(0);
+    expect(r.valides[0].empreinteImport).not.toBe(r.valides[1].empreinteImport);
+    const r2 = convertirLignes(lg, corr2, { ...ref, dejaImportees: new Set(r.valides.map((v) => v.empreinteImport!)) });
+    expect(r2.valides).toHaveLength(0);
+    expect(r2.doublons).toEqual([2, 3]);
+  });
+
+  it('une colonne « Total espèces » est un paiement, pas le montant', () => {
+    expect(devinerCorrespondance(['Date', 'Total', 'Total espèces', 'Airtel'])).toMatchObject({ montant: 1, especes: 2, airtel: 3 });
+  });
 });

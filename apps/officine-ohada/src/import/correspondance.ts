@@ -31,10 +31,11 @@ const MOTIFS: [ChampImport, RegExp][] = [
   ['libelle', /^(libelle|designation|description|intitule|objet)/],
   ['categorie', /^categor/],
   ['type', /^(type|nature)/],
+  // Les colonnes de paiement passent avant « montant » : « Total espèces » n'est pas le total.
+  ['especes', /espece|cash|caisse/],
+  ['airtel', /airtel|mobile money/],
+  ['banque', /banque|virement|cheque/],
   ['montant', /^(montant|total|ttc)/],
-  ['especes', /^(espece|cash|caisse)/],
-  ['airtel', /^(airtel|mobile money)/],
-  ['banque', /^(banque|virement|cheque)/],
   ['fournisseur', /^(fournisseur|grossiste)/],
 ];
 
@@ -48,14 +49,23 @@ export function devinerCorrespondance(entetes: string[]): Correspondance {
   return corr;
 }
 
-/** Empreinte FNV-1a (32 bits, hexadécimale) : stable d'un import à l'autre. */
-export function empreinteImport(date: string, libelle: string, montant: number, categorieId: string): string {
-  let h = 0x811c9dc5;
-  for (const c of `${date}|${libelle}|${montant}|${categorieId}`) {
-    h ^= c.codePointAt(0)!;
-    h = Math.imul(h, 0x01000193) >>> 0;
+/** Empreinte cyrb53 (53 bits, hexadécimale) : stable d'un import à l'autre. */
+function hacher(texte: string): string {
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < texte.length; i++) {
+    const c = texte.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 2654435761);
+    h2 = Math.imul(h2 ^ c, 1597334677);
   }
-  return h.toString(16).padStart(8, '0');
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16).padStart(14, '0');
+}
+
+/** `rang` : n-ième occurrence de la même opération dans le fichier (deux lignes identiques restent distinctes). */
+export function empreinteImport(date: string, libelle: string, montant: number, categorieId: string, rang = 1): string {
+  return hacher(`${date}|${libelle}|${montant}|${categorieId}|#${rang}`);
 }
 
 const TYPE_PAR_MOT: Record<string, TypeOperation> = {
@@ -76,7 +86,7 @@ export function convertirLignes(
   ref: { categories: Categorie[]; parametres: Parametres; dejaImportees: Set<string> },
 ): ResultatImport {
   const res: ResultatImport = { valides: [], erreurs: [], doublons: [] };
-  const vues = new Set(ref.dejaImportees);
+  const occurrences = new Map<string, number>();
   const cell = (l: Cellule[], champ: ChampImport): Cellule | undefined =>
     corr[champ] === undefined ? undefined : l[corr[champ]!];
 
@@ -131,8 +141,11 @@ export function convertirLignes(
       repartition,
       ...(fournisseur ? { tiers: fournisseur } : {}),
       source: 'import',
-      empreinteImport: empreinteImport(date, libelle, montant, categorie.id),
     };
+    const base = `${date}|${libelle}|${montant}|${categorie.id}`;
+    const rang = (occurrences.get(base) ?? 0) + 1;
+    occurrences.set(base, rang);
+    operation.empreinteImport = empreinteImport(date, libelle, montant, categorie.id, rang);
 
     try {
       genererEcriture({ id: 'import', ...operation }, ref);
@@ -140,11 +153,10 @@ export function convertirLignes(
       if (e instanceof ErreurSaisie) return erreur(e.message);
       throw e;
     }
-    if (vues.has(operation.empreinteImport!)) {
+    if (ref.dejaImportees.has(operation.empreinteImport!)) {
       res.doublons.push(ligne);
       return;
     }
-    vues.add(operation.empreinteImport!);
     res.valides.push(operation);
   });
   return res;
