@@ -50,6 +50,9 @@ describe('exports Excel', () => {
     expect(compta.feuilles.map((f) => f.nom)).toEqual(['Journal', 'Grand livre', 'Balance']);
     expect(compta.feuilles[0].entetes).toEqual(['Date', 'Journal', 'N° écriture', 'Compte', 'Libellé', 'Débit', 'Crédit']);
     expect(compta.feuilles[0].lignes.length).toBe(ecritures.reduce((n, e) => n + e.lignes.length, 0));
+    expect(compta.feuilles[0].lignes[0][0]).toBe('01/01/2026');
+    const gl = compta.feuilles[1].lignes;
+    expect(gl.filter((l) => l[1] !== null).every((l) => /^\d{2}\/\d{2}\/\d{4}$/.test(String(l[0])))).toBe(true);
     const bal = compta.feuilles[2].lignes;
     const total = bal[bal.length - 1];
     expect(total[0]).toBe('Total');

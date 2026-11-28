@@ -16,6 +16,16 @@ export function estEquilibree(e: Ecriture): boolean {
   return debit === credit;
 }
 
+/**
+ * Vrai si deux versions d'une opération ont la même imputation comptable (seuls libellé ou tiers diffèrent) :
+ * l'écriture existante peut alors être gardée telle quelle, avec le statut TVA de l'époque.
+ */
+export function memeImputation(a: Operation, b: Operation): boolean {
+  const repartition = (o: Operation) => JSON.stringify(o.repartition.map((r) => [r.modeId, r.montant]));
+  return a.date === b.date && a.type === b.type && a.categorieId === b.categorieId
+    && a.montantTTC === b.montantTTC && repartition(a) === repartition(b);
+}
+
 const debit = (compte: string, montant: Montant): LigneEcriture => ({ compte, debit: montant, credit: 0 });
 const credit = (compte: string, montant: Montant): LigneEcriture => ({ compte, debit: 0, credit: montant });
 

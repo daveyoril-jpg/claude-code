@@ -21,18 +21,24 @@ export function lireMontant(texte: string | number): Montant | null {
   return Number.isSafeInteger(n) ? n : null;
 }
 
+const ANNEE_MIN = 1900;
+const ANNEE_MAX = 2100;
+
 function dateValide(a: number, m: number, j: number): string | null {
+  if (a < ANNEE_MIN || a > ANNEE_MAX) return null;
   const d = new Date(Date.UTC(a, m - 1, j));
   if (d.getUTCFullYear() !== a || d.getUTCMonth() !== m - 1 || d.getUTCDate() !== j) return null;
   return d.toISOString().slice(0, 10);
 }
 
-/** Lit ISO, JJ/MM/AAAA, JJ-MM-AAAA ou numéro de série Excel ; renvoie l'ISO ou null. */
+/** Lit ISO, JJ/MM/AAAA, JJ-MM-AAAA ou numéro de série Excel ; renvoie l'ISO ou null (années 1900 à 2100). */
 export function lireDate(v: string | number): string | null {
   if (typeof v === 'number') {
     if (!Number.isInteger(v) || v < 1) return null;
     const d = new Date(Date.UTC(1899, 11, 30) + v * 86400000);
-    return Number.isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10);
+    if (Number.isNaN(d.getTime())) return null;
+    const a = d.getUTCFullYear();
+    return a < ANNEE_MIN || a > ANNEE_MAX ? null : d.toISOString().slice(0, 10);
   }
   const s = v.trim();
   let m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);

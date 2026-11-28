@@ -66,6 +66,16 @@ describe('écran Comptabilité', () => {
     await u.selectOptions(await screen.findByLabelText('Compte'), '571');
     expect(await screen.findByText('Ventes')).toBeTruthy();
   });
+
+  it('reporte le solde antérieur en tête du grand livre filtré', async () => {
+    await monter();
+    const u = userEvent.setup();
+    await u.click(await screen.findByRole('tab', { name: 'Grand livre' }));
+    await u.selectOptions(await screen.findByLabelText('Compte'), '571');
+    await u.type(screen.getByLabelText('Du'), '2026-04-01');
+    const report = (await screen.findByText('Report à nouveau')).closest('tr')!;
+    expect(within(report).getAllByRole('cell').map((c) => c.textContent)[5]).toMatch(/^118\s000\sFCFA$/);
+  });
 });
 
 describe('écran Ouverture', () => {

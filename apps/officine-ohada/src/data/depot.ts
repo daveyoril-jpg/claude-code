@@ -1,5 +1,5 @@
 import { BaseOfficine, type LigneParametres, type Meta } from './db';
-import { ErreurSaisie, genererEcriture } from '../domain/ecritures';
+import { ErreurSaisie, genererEcriture, memeImputation } from '../domain/ecritures';
 import { categoriesParDefaut } from '../domain/categories';
 import { ecritureOuverture, type SoldeOuverture } from '../domain/ouverture';
 import { formaterDate, lireDate, type Montant } from '../domain/montant';
@@ -93,7 +93,12 @@ export class Depot {
       const ancienne = await this.db.operations.get(op.id);
       if (!ancienne) throw new ErreurSaisie('Opération introuvable.');
       await this.verifierPeriode(ancienne.date, op.date);
-      const ecriture = await this.ecritureDe(op);
+      const nouvelle = await this.ecritureDe(op); // valide aussi la saisie (tiers obligatoire, etc.)
+      const existantes = await this.db.ecritures.where('operationId').equals(op.id).toArray();
+      // Seuls libellé ou tiers changent : on garde les lignes d'origine (TVA de l'époque), libellé mis à jour.
+      const ecriture = memeImputation(ancienne, op) && existantes.length === 1
+        ? { ...existantes[0], libelle: op.libelle }
+        : nouvelle;
       await this.db.ecritures.where('operationId').equals(op.id).delete();
       await this.db.operations.put(op);
       await this.db.ecritures.add(ecriture);

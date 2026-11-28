@@ -1,6 +1,7 @@
 import * as XLSX from 'xlsx';
 import { balance, grandLivre, journal } from '../domain/balance';
 import { categoriesParDefaut } from '../domain/categories';
+import { formaterDate } from '../domain/montant';
 import type { Categorie, Compte, Ecriture } from '../domain/types';
 
 type Cellule = string | number | boolean | null;
@@ -40,7 +41,7 @@ export function exporterComptabilite(
 
   const lignesJournal: Cellule[][] = [['Date', 'Journal', 'N° écriture', 'Compte', 'Libellé', 'Débit', 'Crédit']];
   journal(ecritures, undefined, periode).forEach((e, i) => {
-    for (const l of e.lignes) lignesJournal.push([e.date, e.journal, i + 1, l.compte, e.libelle, l.debit, l.credit]);
+    for (const l of e.lignes) lignesJournal.push([formaterDate(e.date), e.journal, i + 1, l.compte, e.libelle, l.debit, l.credit]);
   });
 
   const lignesGL: Cellule[][] = [['Date', 'Journal', 'Libellé', 'Débit', 'Crédit', 'Solde']];
@@ -49,7 +50,7 @@ export function exporterComptabilite(
     const mouvements = grandLivre(ecritures, n, periode);
     if (mouvements.length === 0) continue;
     lignesGL.push([`${n} - ${libelleCompte(n)}`, null, null, null, null, null]);
-    for (const m of mouvements) lignesGL.push([m.date, m.journal, m.libelle, m.debit, m.credit, m.solde]);
+    for (const m of mouvements) lignesGL.push([formaterDate(m.date), m.journal, m.libelle, m.debit, m.credit, m.solde]);
   }
 
   const b = balance(ecritures, comptes, periode);

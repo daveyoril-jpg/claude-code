@@ -31,6 +31,15 @@ describe('dates', () => {
     expect(lireDate('n/a')).toBeNull();
     expect(lireDate(1e10)).toBeNull();
   });
+  it('refuse les dates hors de 1900–2100', () => {
+    expect(lireDate(3000000)).toBeNull();
+    expect(lireDate(2958465)).toBeNull();
+    expect(lireDate('01/01/2101')).toBeNull();
+    expect(lireDate('2101-01-01')).toBeNull();
+    expect(lireDate('31/12/1899')).toBeNull();
+    expect(lireDate('31/12/2100')).toBe('2100-12-31');
+    expect(lireDate(2)).toBe('1900-01-01');
+  });
   it('formate les dates', () => {
     expect(formaterDate('2026-03-05')).toBe('05/03/2026');
   });

@@ -86,7 +86,14 @@ describe('grandLivre', () => {
     expect(gl[0]).toEqual({ date: '2026-01-01', journal: 'AN', libelle: "Bilan d'ouverture", debit: 300000, credit: 0, solde: 300000 });
   });
 
-  it('démarre à zéro sur la période', () => {
-    expect(grandLivre(ecs, '571', { du: '2026-03-01', au: '2026-03-31' }).map((l) => l.solde)).toEqual([-500000, -600000]);
+  it('reprend le solde antérieur sur une ligne « Report à nouveau »', () => {
+    const gl = grandLivre(ecs, '571', { du: '2026-03-01', au: '2026-03-31' });
+    // Avant le 01/03 : ouverture 300 000 + ventes en espèces 150 000.
+    expect(gl[0]).toEqual({ date: '2026-03-01', journal: '', libelle: 'Report à nouveau', debit: 0, credit: 0, solde: 450000 });
+    expect(gl.map((l) => l.solde)).toEqual([450000, -50000, -150000]);
+  });
+
+  it("sans mouvement antérieur, pas de report", () => {
+    expect(grandLivre(ecs, '571', { du: '2026-01-01', au: '2026-01-31' }).map((l) => l.libelle)).toEqual(["Bilan d'ouverture"]);
   });
 });

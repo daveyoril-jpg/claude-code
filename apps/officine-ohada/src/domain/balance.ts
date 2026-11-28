@@ -18,10 +18,25 @@ export function journal(ecritures: Ecriture[], code?: Ecriture['journal'], perio
     .sort(parDateId);
 }
 
-/** Mouvements d'un compte avec solde cumulé (débiteur positif). */
+/**
+ * Mouvements d'un compte avec solde cumulé (débiteur positif). Sur une période, une première ligne
+ * « Report à nouveau » reprend le solde des écritures antérieures au début de la période.
+ */
 export function grandLivre(ecritures: Ecriture[], compte: string, periode?: Periode): LigneGrandLivre[] {
   let solde = 0;
   const lignes: LigneGrandLivre[] = [];
+  if (periode) {
+    let anterieures = false;
+    for (const e of ecritures) {
+      if (e.date >= periode.du) continue;
+      for (const l of e.lignes) {
+        if (l.compte !== compte) continue;
+        anterieures = true;
+        solde += l.debit - l.credit;
+      }
+    }
+    if (anterieures) lignes.push({ date: periode.du, journal: '', libelle: 'Report à nouveau', debit: 0, credit: 0, solde });
+  }
   for (const e of journal(ecritures, undefined, periode)) {
     for (const l of e.lignes) {
       if (l.compte !== compte) continue;
