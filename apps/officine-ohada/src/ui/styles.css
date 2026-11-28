@@ -118,3 +118,28 @@ fieldset.champ { gap: 0.5rem; }
 .importer .correspondance { display: grid; grid-template-columns: 1fr; gap: 0.75rem; }
 .importer ul { margin: 0.25rem 0 0; padding-left: 1.25rem; }
 @media (min-width: 600px) { .importer .correspondance { grid-template-columns: 1fr 1fr; } }
+
+/* Comptabilité, ouverture, paramètres */
+.comptabilite, .parametres { display: flex; flex-direction: column; gap: 1rem; }
+.bandeau-erreur { margin: 0; padding: 0.75rem; background: #b3261e; color: #fff; font-weight: 700; border-radius: 10px; }
+.onglets { display: flex; gap: 0.5rem; }
+.onglets button {
+  flex: 1; min-height: 44px; font: inherit; font-weight: 600; cursor: pointer;
+  background: var(--carte); color: var(--vert-fonce); border: 1px solid var(--bordure); border-radius: 10px;
+}
+.onglets button.actif { background: var(--vert); color: #fff; border-color: var(--vert); }
+.tableau-defilant { overflow-x: auto; margin-top: 0.75rem; }
+.tableau-defilant table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
+.tableau-defilant th, .tableau-defilant td { padding: 0.4rem 0.5rem; text-align: left; border-bottom: 1px solid var(--bordure); white-space: nowrap; }
+.tableau-defilant td:nth-child(2) { white-space: normal; }
+.tableau-defilant .num { text-align: right; }
+.tableau-defilant .entete-ecriture td { font-weight: 600; background: var(--fond); }
+.tableau-defilant tfoot td { font-weight: 700; }
+.ligne-ouverture { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; align-items: end; padding-bottom: 0.75rem; border-bottom: 1px solid var(--bordure); }
+.ligne-ouverture .champ:first-child { grid-column: 1 / -1; }
+.aide { margin: 0; color: var(--texte-doux); font-size: 0.9rem; }
+.mention { margin: 0; padding: 0.5rem 0.75rem; background: #fff4d6; border: 1px solid #e0b84a; border-radius: 8px; font-weight: 600; }
+.liste-simple { list-style: none; margin: 0.5rem 0 0; padding: 0; display: flex; flex-direction: column; gap: 0.5rem; }
+.liste-simple li { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
+.liste-simple span { overflow-wrap: anywhere; }
+@media (min-width: 600px) { .ligne-ouverture { grid-template-columns: 2fr 1fr 1fr auto; } .ligne-ouverture .champ:first-child { grid-column: auto; } }

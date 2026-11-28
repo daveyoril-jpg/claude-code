@@ -3,6 +3,9 @@ import { Accueil } from './Accueil';
 import { Operations } from './Operations';
 import { Saisir } from './Saisir';
 import { Importer } from './Importer';
+import { Comptabilite } from './Comptabilite';
+import { Ouverture } from './Ouverture';
+import { Parametres } from './Parametres';
 import { Navigation, ROUTES, useRoute } from './navigation';
 import './styles.css';
 
@@ -19,6 +22,9 @@ export function App() {
     : chemin === '/saisir' ? <Saisir />
     : chemin === '/operations' ? <Operations />
     : chemin === '/importer' ? <Importer />
+    : chemin === '/comptabilite' ? <Comptabilite />
+    : chemin === '/ouverture' ? <Ouverture />
+    : chemin === '/parametres' ? <Parametres />
     : <EnConstruction titre={route.titre} />;
   return (
     <div className="coque">

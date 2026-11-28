@@ -3,6 +3,7 @@ import { useDepot, useVersion } from './DepotContext';
 import { lireClasseur, type Feuille } from '../import/lecture';
 import { convertirLignes, devinerCorrespondance, type ChampImport, type Correspondance } from '../import/correspondance';
 import { modeleSaisie } from '../export/excel';
+import { telecharger } from './telecharger';
 import type { Categorie, Parametres } from '../domain/types';
 
 const CHAMPS: [ChampImport, string][] = [
@@ -54,15 +55,7 @@ export function Importer() {
 
   async function telechargerModele() {
     const donnees = modeleSaisie(await depot.categories());
-    const blob = new Blob([donnees], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'modele-officine.xlsx';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 0);
+    telecharger('modele-officine.xlsx', donnees);
   }
 
   async function choisirFichier(fichier: File | undefined) {
