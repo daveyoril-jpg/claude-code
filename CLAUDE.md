@@ -38,3 +38,25 @@ must set no permission mode at all. Do not skip or weaken the check.
 
 Keep each workflow's `permissions:` block minimal, and never print tokens or
 environment variables in workflow logs.
+
+## Working method: Superpowers
+
+This repository uses the Superpowers skills (https://github.com/obra/superpowers,
+MIT). `.claude/settings.json` enables the `superpowers@claude-plugins-official`
+plugin, and `.claude/skills/` holds a copy of its skills (commit `22f0b46`) so
+they load even where the plugin cannot be installed.
+
+- Before any task, check whether a skill applies, invoke it, and say which one
+  you are using.
+- New work: `brainstorming`, then `writing-plans`, then
+  `subagent-driven-development` or `executing-plans`.
+- Bugs and test failures: `systematic-debugging` before proposing a fix.
+- Code changes: `test-driven-development` (failing test first).
+- Before saying work is done: `verification-before-completion`, then
+  `requesting-code-review`; at the end of a branch,
+  `finishing-a-development-branch`.
+- Also use the built-in `/code-review`, `/security-review` and `/simplify`
+  before finishing a change.
+
+To update the skills copy, replace `.claude/skills/` with the `skills/` folder
+of a newer Superpowers release and update the commit above.
