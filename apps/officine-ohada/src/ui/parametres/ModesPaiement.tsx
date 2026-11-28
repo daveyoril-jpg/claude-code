@@ -34,10 +34,14 @@ export function ModesPaiement({ parametres, comptes }: Props) {
       if (!comptes.some((c) => c.numero === numero)) {
         await depot.enregistrerCompte({ numero, libelle: nom, classe: Number(numero[0]) });
       }
+      const courants = await depot.parametres();
+      if (!edition && courants.modesPaiement.some((m) => m.id === id)) {
+        return setErreur('Un mode de paiement portant ce nom existe déjà.');
+      }
       const modes = edition
-        ? parametres.modesPaiement.map((m) => (m.id === edition ? mode : m))
-        : [...parametres.modesPaiement, mode];
-      await depot.enregistrerParametres({ ...parametres, modesPaiement: modes });
+        ? courants.modesPaiement.map((m) => (m.id === edition ? mode : m))
+        : [...courants.modesPaiement, mode];
+      await depot.enregistrerParametres({ ...courants, modesPaiement: modes });
       setMessage(edition ? 'Mode de paiement modifié' : 'Mode de paiement ajouté');
       reinitialiser();
       rafraichir();

@@ -146,8 +146,8 @@ function SectionCategories({ categories, comptes }: Props) {
           <option value="exonere">Exonérée</option>
           <option value="taxable">Taxable</option>
         </select></label>
-      <label className="champ choix">
-        <label><input type="checkbox" checked={medicament} onChange={(e) => setMedicament(e.target.checked)} /> TVA alignée sur le statut des médicaments</label>
+      <label className="choix-simple">
+        <input type="checkbox" checked={medicament} onChange={(e) => setMedicament(e.target.checked)} /> TVA alignée sur le statut des médicaments
       </label>
       {erreur && <p role="alert" className="erreur">{erreur}</p>}
       {message && <p role="status" className="succes">{message}</p>}

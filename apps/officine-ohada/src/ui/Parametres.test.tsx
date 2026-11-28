@@ -6,6 +6,7 @@ import { DepotProvider } from './DepotContext';
 import { Parametres } from './Parametres';
 import { Saisir } from './Saisir';
 import { Depot } from '../data/depot';
+import { exporterSauvegarde } from '../export/sauvegarde';
 
 let compteur = 0;
 const nomBase = () => `test-param-${Date.now()}-${compteur++}`;
@@ -14,6 +15,7 @@ const monter = (nom: string, ecran = <Parametres />) => render(<DepotProvider no
 beforeEach(() => {
   URL.createObjectURL = vi.fn(() => 'blob:test');
   URL.revokeObjectURL = vi.fn();
+  vi.spyOn(window, 'confirm').mockReturnValue(true);
   vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
@@ -125,5 +127,51 @@ describe('écran Paramètres', () => {
     const fichier = new File(['pas un classeur'], 'x.xlsx');
     await u.upload(screen.getByLabelText('Restaurer une sauvegarde'), fichier);
     expect((await screen.findByRole('alert')).textContent).toMatch(/\S/);
+  });
+
+  it('conserve les modifications non enregistrées quand une autre section est enregistrée', async () => {
+    const nom = nomBase();
+    await Depot.ouvrir(nom);
+    monter(nom);
+    const u = userEvent.setup();
+    await u.selectOptions(await screen.findByLabelText('Régime fiscal'), 'reel_normal');
+    await u.type(screen.getByLabelText('Libellé du mode de paiement'), 'Moov Money');
+    await u.type(screen.getByLabelText('Compte du mode de paiement'), '5522');
+    await u.click(screen.getByRole('button', { name: 'Ajouter le mode de paiement' }));
+    await screen.findByText('Mode de paiement ajouté');
+    expect((screen.getByLabelText('Régime fiscal') as HTMLSelectElement).value).toBe('reel_normal');
+  });
+
+  it('ne restaure rien si la confirmation est refusée', async () => {
+    const source = await Depot.ouvrir(nomBase());
+    await source.ajouterOperation({
+      date: '2026-05-05', type: 'vente_jour', categorieId: 'vente_parapharmacie', libelle: 'Ventes',
+      montantTTC: 1000, repartition: [{ modeId: 'especes', montant: 1000 }], source: 'saisie',
+    });
+    const tampon = await exporterSauvegarde(source);
+    const nom = nomBase();
+    const cible = await Depot.ouvrir(nom);
+    (window.confirm as ReturnType<typeof vi.fn>).mockReturnValue(false);
+    monter(nom);
+    const u = userEvent.setup();
+    await u.upload(await screen.findByLabelText('Restaurer une sauvegarde'), new File([tampon], 's.xlsx'));
+    expect(screen.queryByText('Sauvegarde restaurée')).toBeNull();
+    expect(await cible.operations()).toHaveLength(0);
+  });
+
+  it('restaure une sauvegarde exportée depuis un autre dépôt', async () => {
+    const source = await Depot.ouvrir(nomBase());
+    await source.ajouterOperation({
+      date: '2026-05-05', type: 'vente_jour', categorieId: 'vente_parapharmacie', libelle: 'Ventes',
+      montantTTC: 1000, repartition: [{ modeId: 'especes', montant: 1000 }], source: 'saisie',
+    });
+    const tampon = await exporterSauvegarde(source);
+    const nom = nomBase();
+    const cible = await Depot.ouvrir(nom);
+    monter(nom);
+    const u = userEvent.setup();
+    await u.upload(await screen.findByLabelText('Restaurer une sauvegarde'), new File([tampon], 's.xlsx'));
+    expect(await screen.findByText('Sauvegarde restaurée')).toBeTruthy();
+    expect(await cible.operations()).toHaveLength(1);
   });
 });

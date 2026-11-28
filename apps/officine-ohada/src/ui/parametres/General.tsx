@@ -23,6 +23,11 @@ export function General({ parametres, caHT }: Props) {
   const [erreur, setErreur] = useState('');
   const [message, setMessage] = useState('');
 
+  const signature = JSON.stringify([
+    parametres.forme, parametres.regime, parametres.systeme, parametres.seuilSMT, parametres.tauxTVA,
+    parametres.tvaMedicaments, parametres.exercice,
+  ]);
+  // Ne réinitialise le formulaire que si les valeurs enregistrées ont réellement changé.
   useEffect(() => {
     setForme(parametres.forme);
     setRegime(parametres.regime);
@@ -34,7 +39,8 @@ export function General({ parametres, caHT }: Props) {
     setSource(parametres.tvaMedicaments.source);
     setDebut(parametres.exercice.debut);
     setFin(parametres.exercice.fin);
-  }, [parametres]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [signature]);
 
   const seuilLu = lireMontant(seuil);
   const proposition = seuilLu === null ? null : proposerSysteme(caHT, { ...parametres, seuilSMT: seuilLu });
@@ -53,8 +59,9 @@ export function General({ parametres, caHT }: Props) {
     const f = lireDate(fin);
     if (!d || !f || d > f) return setErreur("Indiquez un exercice valide (début avant fin).");
     try {
+      const courants = await depot.parametres();
       await depot.enregistrerParametres({
-        ...parametres,
+        ...courants,
         forme, regime, systeme, seuilSMT, tauxTVA,
         tvaMedicaments: { statut: statutMedicaments, aVerifier, source: source.trim() },
         exercice: { debut: d, fin: f },
@@ -114,8 +121,8 @@ export function General({ parametres, caHT }: Props) {
         </select>
       </label>
       {aVerifier && <p className="mention">Statut à vérifier auprès de l'administration fiscale.</p>}
-      <label className="champ choix">
-        <label><input type="checkbox" checked={!aVerifier} onChange={(e) => setAVerifier(!e.target.checked)} /> Statut confirmé</label>
+      <label className="choix-simple">
+        <input type="checkbox" checked={!aVerifier} onChange={(e) => setAVerifier(!e.target.checked)} /> Statut confirmé
       </label>
       <label className="champ">
         <span>Source</span>

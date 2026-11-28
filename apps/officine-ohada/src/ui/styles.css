@@ -143,3 +143,5 @@ fieldset.champ { gap: 0.5rem; }
 .liste-simple li { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
 .liste-simple span { overflow-wrap: anywhere; }
 @media (min-width: 600px) { .ligne-ouverture { grid-template-columns: 2fr 1fr 1fr auto; } .ligne-ouverture .champ:first-child { grid-column: auto; } }
+.choix-simple { display: inline-flex; align-items: center; gap: 0.5rem; min-height: 44px; }
+.choix-simple input { width: 24px; height: 24px; }

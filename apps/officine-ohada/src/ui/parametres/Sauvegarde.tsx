@@ -23,6 +23,7 @@ export function Sauvegarde() {
 
   async function restaurer(fichier: File | undefined) {
     if (!fichier) return;
+    if (!window.confirm('La restauration remplace toutes les données de cet appareil. Continuer ?')) return;
     setErreur('');
     setMessage('');
     try {
