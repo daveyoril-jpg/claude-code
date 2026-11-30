@@ -22,7 +22,7 @@ const COMPTES: Array<[string, string]> = [
   ['2831', 'Amortissements des bâtiments industriels, agricoles, administratifs et commerciaux sur sol propre'],
   ['2834', 'Amortissements des aménagements, agencements et installations techniques'],
   ['284', 'Amortissements du matériel'],
-  ['2844', 'Amortissements du matériel de bureau et du matériel informatique'],
+  ['2844', 'Amortissements du matériel et mobilier'],
   ['2845', 'Amortissements du matériel de transport'],
   ['31', 'Marchandises'],
   ['39', 'Dépréciations des stocks et encours de production'],

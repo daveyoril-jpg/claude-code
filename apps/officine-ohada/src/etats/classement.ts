@@ -67,12 +67,13 @@ export function classer(lignes: LigneBalance[]): { rubriques: Map<string, Montan
     }
   }
 
+  const parCode = new Map(RUBRIQUES.map((r) => [r.code, r]));
   const calculees = new Set<string>();
   const calculer = (r: Rubrique): MontantsRubrique => {
     const m = rubriques.get(r.code)!;
     if (!r.formule || calculees.has(r.code)) return m;
     for (const { code, signe } of r.formule) {
-      const f = calculer(RUBRIQUES.find((x) => x.code === code)!);
+      const f = calculer(parCode.get(code)!);
       m.brut += signe * f.brut;
       m.amort += signe * f.amort;
       m.net += signe * f.net;

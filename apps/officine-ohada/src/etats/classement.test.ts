@@ -150,6 +150,28 @@ describe('classer', () => {
     expect(net([ligne('6031', 'credit', 20000)], 'RB')).toBe(-20000);
   });
 
+  it('impute les rabais, remises et ristournes (709, 609) et les dotations financières (687)', () => {
+    const cr = classer([ligne('701', 'credit', 1000), ligne('709', 'debit', 100), ligne('7095', 'debit', 10)]).rubriques;
+    expect(cr.get('TA')?.net).toBe(900);
+    expect(cr.get('TC')?.net).toBe(-10);
+    expect(cr.get('XB')?.net).toBe(890);
+    expect(net([ligne('7097', 'debit', 5)], 'TD')).toBe(-5);
+    expect(net([ligne('7092', 'debit', 5)], 'TB')).toBe(-5);
+    expect(net([ligne('609', 'credit', 30)], 'RA')).toBe(-30);
+    expect(net([ligne('6091', 'credit', 30)], 'RA')).toBe(-30);
+    expect(net([ligne('6092', 'credit', 30)], 'RC')).toBe(-30);
+    expect(net([ligne('6095', 'credit', 30)], 'RE')).toBe(-30);
+    const f = classer([ligne('771', 'credit', 100), ligne('687', 'debit', 40)]).rubriques;
+    expect(f.get('RN')?.net).toBe(40);
+    expect(f.get('XF')?.net).toBe(60);
+  });
+
+  it('porte les dépréciations pour risques de trésorerie (599) en DN', () => {
+    const r = classer([ligne('599', 'credit', 70)]).rubriques;
+    expect(r.get('DN')?.net).toBe(70);
+    expect(r.get('BS')).toEqual({ brut: 0, amort: 0, net: 0 });
+  });
+
   it('calcule les soldes intermédiaires jusqu’au résultat net', () => {
     const cr = classer([
       ligne('70111', 'credit', 10_000_000), ligne('707', 'credit', 200_000), ligne('60111', 'debit', 6_000_000),
