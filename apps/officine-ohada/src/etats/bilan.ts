@@ -1,0 +1,112 @@
+import { balance, type LigneBalance } from '../domain/balance';
+import { ecrituresDeLExercice, type Exercice } from '../domain/cloture';
+import type { Montant } from '../domain/montant';
+import type { Compte, Ecriture } from '../domain/types';
+import { classer, type MontantsRubrique } from './classement';
+import { RUBRIQUES, type Etat } from './referentiel';
+
+export interface LigneEtat {
+  code: string;
+  libelle: string;
+  /** Actif seulement. */
+  brut?: Montant;
+  /** Actif seulement : amortissements et dépréciations. */
+  amort?: Montant;
+  net: Montant;
+  /** Net de l'exercice précédent ; null si aucune donnée antérieure. */
+  netN1: Montant | null;
+  /** Total ou sous-total. */
+  total?: boolean;
+}
+
+export interface Controle { libelle: string; ok: boolean; ecart: Montant }
+
+export interface Bilan {
+  actif: LigneEtat[];
+  passif: LigneEtat[];
+  controles: Controle[];
+  /** Comptes de classes 1 à 5 (ou hors classes 1 à 8) qu'aucune rubrique du bilan ne reprend. */
+  nonClasses: string[];
+}
+
+interface Colonne { rubriques: Map<string, MontantsRubrique>; nonClasses: LigneBalance[] }
+
+const estGestion = (compte: string) => /^[6-8]/.test(compte);
+
+/**
+ * Bilan d'un jeu d'écritures (déjà limité à un exercice). Les comptes de gestion (classes 6 à 8) ne vont
+ * pas au bilan : leur solde (produits − charges) s'ajoute au compte 13 dans CJ, via une ligne de balance
+ * synthétique « 13 » qui laisse le classement calculer CP, DF et DZ.
+ */
+function colonne(ecritures: Ecriture[], comptes: Compte[]): Colonne {
+  const lignes = balance(ecritures, comptes).lignes;
+  const resultat = lignes.filter((l) => estGestion(l.compte))
+    .reduce((t, l) => t + l.soldeCrediteur - l.soldeDebiteur, 0);
+  const auBilan = lignes.filter((l) => !estGestion(l.compte));
+  if (resultat !== 0) {
+    const credit = Math.max(resultat, 0);
+    const debit = Math.max(-resultat, 0);
+    auBilan.push({ compte: '13', libelle: "Résultat de l'exercice", debit, credit, soldeDebiteur: debit, soldeCrediteur: credit });
+  }
+  const { rubriques, nonClasses } = classer(auBilan);
+  return { rubriques, nonClasses: auBilan.filter((l) => nonClasses.includes(l.compte)) };
+}
+
+const JOUR_MS = 86_400_000;
+
+/** Exercice d'un an qui finit la veille du début de `e`. */
+function exercicePrecedent(e: Exercice): Exercice {
+  const debutN = Date.parse(`${e.debut}T00:00:00Z`);
+  const debut = new Date(debutN);
+  debut.setUTCFullYear(debut.getUTCFullYear() - 1);
+  return { debut: debut.toISOString().slice(0, 10), fin: new Date(debutN - JOUR_MS).toISOString().slice(0, 10) };
+}
+
+/**
+ * Colonne N-1 : bilan de l'exercice précédent calculé sur ses propres écritures quand elles existent
+ * (le résultat N-1 reste ainsi distinct en CJ même s'il a été viré au 104 dans l'à-nouveau) ; sinon bilan
+ * des à-nouveaux de l'exercice (bilan d'ouverture) ; sinon null.
+ */
+function colonneN1(ecritures: Ecriture[], comptes: Compte[], exercice: Exercice, livre: Ecriture[]): Colonne | null {
+  const precedentes = ecrituresDeLExercice(ecritures, exercicePrecedent(exercice));
+  if (precedentes.length > 0) return colonne(precedentes, comptes);
+  const aNouveaux = livre.filter((e) => e.journal === 'AN' && e.date <= exercice.debut);
+  return aNouveaux.length > 0 ? colonne(aNouveaux, comptes) : null;
+}
+
+function lignesEtat(etat: Etat, n: Colonne, n1: Colonne | null): LigneEtat[] {
+  return RUBRIQUES.filter((r) => r.etat === etat).map((r) => {
+    const m = n.rubriques.get(r.code)!;
+    return {
+      code: r.code,
+      libelle: r.libelle,
+      ...(etat === 'actif' ? { brut: m.brut, amort: m.amort } : {}),
+      net: m.net,
+      netN1: n1 ? n1.rubriques.get(r.code)!.net : null,
+      ...(r.formule ? { total: true } : {}),
+    };
+  });
+}
+
+/**
+ * Bilan SYSCOHADA (actif, passif, colonnes N et N-1) de l'exercice, calculé uniquement sur les écritures
+ * de l'exercice (à-nouveau d'ouverture compris, R12). Avant clôture comme après, le résultat de l'exercice
+ * (classes 6 à 8, écritures d'inventaire du 31/12 comprises) figure en CJ avec le solde du compte 13.
+ */
+export function bilan(ecritures: Ecriture[], comptes: Compte[], exercice: Exercice): Bilan {
+  const livre = ecrituresDeLExercice(ecritures, exercice);
+  const n = colonne(livre, comptes);
+  const n1 = colonneN1(ecritures, comptes, exercice, livre);
+  const totalActif = n.rubriques.get('BZ')!.net;
+  const totalPassif = n.rubriques.get('DZ')!.net;
+  const ecartNonClasses = n.nonClasses.reduce((t, l) => t + l.soldeDebiteur + l.soldeCrediteur, 0);
+  return {
+    actif: lignesEtat('actif', n, n1),
+    passif: lignesEtat('passif', n, n1),
+    controles: [
+      { libelle: 'Total actif = Total passif', ok: totalActif === totalPassif, ecart: totalActif - totalPassif },
+      { libelle: 'Comptes non classés', ok: n.nonClasses.length === 0, ecart: ecartNonClasses },
+    ],
+    nonClasses: n.nonClasses.map((l) => l.compte),
+  };
+}
