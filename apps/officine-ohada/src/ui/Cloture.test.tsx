@@ -101,4 +101,45 @@ describe('assistant de clôture', () => {
     await u.click(screen.getByRole('button', { name: "Clôturer l'exercice" }));
     expect((await screen.findByRole('alert')).textContent).toMatch(/classe 1/);
   });
+
+  it('garde le compte d’affectation saisi à la main en revenant en arrière', async () => {
+    await monter();
+    const u = userEvent.setup();
+    await u.click(await screen.findByRole('button', { name: 'Suivant' }));
+    await u.type(await screen.findByLabelText('Stock au 31/12/2026 (FCFA)'), '0');
+    await u.click(suivant());
+    await screen.findByTestId('resultat-apres');
+    await u.click(suivant());
+    const compte = await screen.findByLabelText("Compte d'affectation du résultat");
+    await u.clear(compte);
+    await u.type(compte, '1041');
+    await u.click(screen.getByRole('button', { name: 'Précédent' }));
+    await u.click(screen.getByRole('button', { name: 'Précédent' }));
+    await u.click(suivant());
+    await screen.findByTestId('resultat-apres');
+    await u.click(suivant());
+    expect((await screen.findByLabelText("Compte d'affectation du résultat") as HTMLInputElement).value).toBe('1041');
+  });
+
+  it('efface « Exercice … clôturé » quand l’assistant repart', async () => {
+    await monter();
+    const u = userEvent.setup();
+    await u.click(await screen.findByRole('button', { name: 'Suivant' }));
+    await u.type(await screen.findByLabelText('Stock au 31/12/2026 (FCFA)'), '0');
+    await u.click(suivant());
+    await screen.findByTestId('resultat-apres');
+    await u.click(suivant());
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    await u.click(await screen.findByRole('button', { name: "Clôturer l'exercice" }));
+    await screen.findByText('Exercice 2026 clôturé');
+    await screen.findByRole('heading', { name: /Exercice 2027/ });
+    await u.click(await screen.findByRole('button', { name: 'Suivant' }));
+    expect(screen.queryByText('Exercice 2026 clôturé')).toBeNull();
+  });
+
+  it('affiche une erreur si les données ne se lisent pas', async () => {
+    vi.spyOn(Depot.prototype, 'fileSync').mockRejectedValue(new Error('panne'));
+    await monter();
+    expect((await screen.findByRole('alert')).textContent).toMatch(/Impossible de lire les données/);
+  });
 });

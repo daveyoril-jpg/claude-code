@@ -116,6 +116,24 @@ describe('écran États financiers', () => {
     await u.click(await screen.findByRole('button', { name: 'Exporter en Excel' }));
     expect(telecharger).toHaveBeenCalledWith('comptes-annuels-2026.xlsx', expect.any(ArrayBuffer));
   });
+
+  it('un double appui n’enregistre les chiffres N-1 qu’une fois', async () => {
+    await monter(vente);
+    const ecrire = vi.spyOn(Depot.prototype, 'ecrireN1');
+    const u = userEvent.setup();
+    await systemeNormal(u);
+    await u.type(await screen.findByLabelText('N-1 TA — Ventes de marchandises'), '150000');
+    await u.dblClick(screen.getByRole('button', { name: 'Enregistrer les chiffres N-1' }));
+    await screen.findByText('Chiffres N-1 enregistrés.').catch(() => undefined);
+    await waitFor(() => expect(ecrire).toHaveBeenCalled());
+    expect(ecrire).toHaveBeenCalledTimes(1);
+  });
+
+  it('affiche une erreur si les données ne se lisent pas', async () => {
+    vi.spyOn(Depot.prototype, 'immobilisations').mockRejectedValue(new Error('panne'));
+    await monter(vente);
+    expect((await screen.findByRole('alert')).textContent).toMatch(/Impossible de lire les données/);
+  });
 });
 
 describe('routes réservées', () => {

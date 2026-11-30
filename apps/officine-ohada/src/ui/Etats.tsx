@@ -51,13 +51,15 @@ export function Etats() {
   const [n1, setN1] = useState<{ annee: string; valeurs: ChiffresN1 | null } | null>(null);
   const [onglet, setOnglet] = useState('');
   const [erreurExport, setErreurExport] = useState('');
+  const [erreurChargement, setErreurChargement] = useState('');
 
   useEffect(() => {
     let actif = true;
     Promise.all([depot.ecritures(), depot.comptes(), depot.immobilisations(), depot.parametres()])
       .then(([ecritures, comptes, immobilisations, parametres]) => {
         if (actif) setDonnees({ ecritures, comptes, immobilisations, parametres });
-      });
+      })
+      .catch(() => { if (actif) setErreurChargement('Impossible de lire les données. Rechargez la page.'); });
     return () => { actif = false; };
   }, [depot, version]);
 
@@ -67,7 +69,9 @@ export function Etats() {
   useEffect(() => {
     if (!choix) return;
     let actif = true;
-    depot.lireN1(choix.annee).then((valeurs) => { if (actif) setN1({ annee: choix.annee, valeurs }); });
+    depot.lireN1(choix.annee)
+      .then((valeurs) => { if (actif) setN1({ annee: choix.annee, valeurs }); })
+      .catch(() => { if (actif) setErreurChargement('Impossible de lire les données. Rechargez la page.'); });
     return () => { actif = false; };
   }, [depot, version, choix?.annee]);
 
@@ -85,6 +89,7 @@ export function Etats() {
     return assemblerEtats(ecritures, comptes, immobilisations, parametres, choix.exercice, systemeChoisi, valeursN1 ?? undefined);
   }, [donnees, choix, systemeChoisi, valeursN1]);
 
+  if (erreurChargement) return <p role="alert" className="carte erreur">{erreurChargement}</p>;
   if (!donnees || !choix || !etats) return <p className="chargement">Chargement…</p>;
   const { parametres } = donnees;
   const propose = proposerSysteme(chiffreAffaires, parametres);

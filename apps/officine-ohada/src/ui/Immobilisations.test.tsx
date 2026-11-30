@@ -90,4 +90,19 @@ describe('écran Immobilisations', () => {
     await u.click(screen.getByRole('button', { name: 'Enregistrer le bien' }));
     expect((await screen.findByRole('alert')).textContent).toMatch(/classe 2/);
   });
+
+  it('un double appui n’enregistre qu’un bien et une écriture d’acquisition, puis l’option disparaît en modification', async () => {
+    const depot = await monter();
+    const u = userEvent.setup();
+    await remplir(u);
+    await u.click(screen.getByLabelText('Acquis cette année'));
+    await u.click(screen.getByLabelText('Espèces'));
+    await u.dblClick(screen.getByRole('button', { name: 'Enregistrer le bien' }));
+    await screen.findByText('Réfrigérateur');
+    expect(await depot.immobilisations()).toHaveLength(1);
+    expect((await depot.ecritures()).filter((e) => e.id.startsWith('acq-'))).toHaveLength(1);
+    await u.click(screen.getByRole('button', { name: 'Modifier Réfrigérateur' }));
+    expect(screen.queryByLabelText('Acquis cette année')).toBeNull();
+    expect(screen.getByText(/écriture d'acquisition de ce bien est déjà enregistrée/)).toBeTruthy();
+  });
 });

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useDepot, useVersion } from './DepotContext';
 import { useSync } from './SyncContext';
 import { balance } from '../domain/balance';
@@ -38,6 +38,10 @@ export function Cloture() {
   const [stock, setStock] = useState('');
   const [proposition, setProposition] = useState<PropositionCloture | null>(null);
   const [compte, setCompte] = useState('');
+  /** Compte d'affectation modifié à la main : gardé quand on revient en arrière dans l'assistant. */
+  const [compteModifie, setCompteModifie] = useState(false);
+  const [erreurChargement, setErreurChargement] = useState('');
+  const enCoursRef = useRef(false);
   const [erreur, setErreur] = useState('');
   const [message, setMessage] = useState('');
   const [enCours, setEnCours] = useState(false);
@@ -47,10 +51,12 @@ export function Cloture() {
     Promise.all([depot.parametres(), depot.ecritures(), depot.comptes(), depot.fileSync(), depot.refusSync()])
       .then(([parametres, ecritures, comptes, file, refusDepot]) => {
         if (actif) setDonnees({ parametres, ecritures, comptes, enFile: file.length, refus: refusDepot.length });
-      });
+      })
+      .catch(() => { if (actif) setErreurChargement('Impossible de lire les données. Rechargez la page.'); });
     return () => { actif = false; };
   }, [depot, version, enAttente, nbRefus]);
 
+  if (erreurChargement) return <p role="alert" className="carte erreur">{erreurChargement}</p>;
   if (!donnees) return <p className="chargement">Chargement…</p>;
   const { exercice, forme } = donnees.parametres;
   const annee = anneeExercice(exercice);
@@ -58,14 +64,14 @@ export function Cloture() {
   const stockLu = lireMontant(stock);
   const stockValide = stock.trim() !== '' && stockLu !== null && stockLu >= 0;
 
-  const allerA = (n: number) => { setErreur(''); setEtape(n); };
+  const allerA = (n: number) => { setErreur(''); setMessage(''); setEtape(n); };
 
   async function preparerApercu() {
-    setErreur('');
+    setErreur(''); setMessage('');
     try {
       const p = await depot.proposition(stockLu!);
       setProposition(p);
-      setCompte(forme === 'entreprise_individuelle' ? '104' : p.resultatApres >= 0 ? '131' : '139');
+      if (!compteModifie) setCompte(forme === 'entreprise_individuelle' ? '104' : p.resultatApres >= 0 ? '131' : '139');
       setEtape(3);
     } catch (err) {
       setErreur(messageErreur(err, 'Aperçu impossible. Réessayez.'));
@@ -74,16 +80,19 @@ export function Cloture() {
 
   async function cloturer() {
     setErreur('');
+    if (enCoursRef.current) return;
     if (!window.confirm(`La clôture est définitive pour l'exercice ${annee}. Continuer ?`)) return;
+    enCoursRef.current = true;
     setEnCours(true);
     try {
       await depot.cloturerExercice(stockLu, { compteResultat: compte.trim() });
       setMessage(`Exercice ${annee} clôturé`);
-      setEtape(1); setStock(''); setProposition(null); setCompte('');
+      setEtape(1); setStock(''); setProposition(null); setCompte(''); setCompteModifie(false);
       rafraichir();
     } catch (err) {
       setErreur(messageErreur(err, 'Clôture impossible. Réessayez.'));
     } finally {
+      enCoursRef.current = false;
       setEnCours(false);
     }
   }
@@ -122,7 +131,7 @@ export function Cloture() {
           <>
             <label className="champ">
               <span>Compte d'affectation du résultat</span>
-              <input inputMode="numeric" value={compte} onChange={(e) => setCompte(e.target.value)} />
+              <input inputMode="numeric" value={compte} onChange={(e) => { setCompte(e.target.value); setCompteModifie(true); }} />
             </label>
             <p className="aide">
               {forme === 'entreprise_individuelle'

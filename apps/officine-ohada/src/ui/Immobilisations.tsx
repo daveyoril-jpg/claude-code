@@ -1,14 +1,17 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useDepot, useVersion } from './DepotContext';
-import { compteAmortissementParDefaut, cumulAmortissements, dotationExercice } from '../domain/immobilisations';
+import { compteAmortissementParDefaut, cumulAmortissements, dotationExercice, idEcritureAcquisition } from '../domain/immobilisations';
 import { formaterDate, formaterMontant, lireMontant } from '../domain/montant';
 import type { Compte, Immobilisation, Parametres } from '../domain/types';
 import { messageErreur } from './parametres/outils';
 
-interface Donnees { biens: Immobilisation[]; parametres: Parametres; comptes: Compte[] }
+interface Donnees { biens: Immobilisation[]; parametres: Parametres; comptes: Compte[]; idsEcritures: Set<string> }
 
 interface Saisie {
-  id: string | null;
+  /** Tiré une fois par formulaire : un double envoi réécrit le même bien. */
+  id: string;
+  /** Bien déjà enregistré (modification). */
+  existant: boolean;
   libelle: string;
   compte: string;
   compteAmortissement: string;
@@ -24,12 +27,12 @@ interface Saisie {
 }
 
 const vide = (p: Parametres): Saisie => ({
-  id: null, libelle: '', compte: '', compteAmortissement: '', amortissementManuel: false, dateAcquisition: '',
+  id: crypto.randomUUID(), existant: false, libelle: '', compte: '', compteAmortissement: '', amortissementManuel: false, dateAcquisition: '',
   valeur: '', duree: '', dateSortie: '', acquisCetteAnnee: false, paiement: p.modesPaiement[0]?.id ?? '',
 });
 
 const depuisBien = (i: Immobilisation, p: Parametres): Saisie => ({
-  ...vide(p), id: i.id, libelle: i.libelle, compte: i.compte, compteAmortissement: i.compteAmortissement,
+  ...vide(p), id: i.id, existant: true, libelle: i.libelle, compte: i.compte, compteAmortissement: i.compteAmortissement,
   amortissementManuel: true, dateAcquisition: i.dateAcquisition, valeur: String(i.valeurOrigine),
   duree: String(i.dureeAnnees), dateSortie: i.dateSortie ?? '',
 });
@@ -40,19 +43,26 @@ export function Immobilisations() {
   const [donnees, setDonnees] = useState<Donnees | null>(null);
   const [saisie, setSaisie] = useState<Saisie | null>(null);
   const [erreur, setErreur] = useState('');
+  const [enCours, setEnCours] = useState(false);
+  const enCoursRef = useRef(false);
 
   useEffect(() => {
     let actif = true;
-    Promise.all([depot.immobilisations(), depot.parametres(), depot.comptes()]).then(([biens, parametres, comptes]) => {
+    Promise.all([depot.immobilisations(), depot.parametres(), depot.comptes(), depot.ecritures()]).then(([biens, parametres, comptes, ecritures]) => {
       if (!actif) return;
-      setDonnees({ biens: [...biens].sort((a, b) => a.dateAcquisition.localeCompare(b.dateAcquisition)), parametres, comptes });
+      setDonnees({
+        biens: [...biens].sort((a, b) => a.dateAcquisition.localeCompare(b.dateAcquisition)),
+        parametres, comptes, idsEcritures: new Set(ecritures.map((e) => e.id)),
+      });
       setSaisie((s) => s ?? vide(parametres));
     });
     return () => { actif = false; };
   }, [depot, version]);
 
   if (!donnees || !saisie) return <p className="chargement">Chargement…</p>;
-  const { biens, parametres, comptes } = donnees;
+  const { biens, parametres, comptes, idsEcritures } = donnees;
+  /** Une écriture d'acquisition existante suit le bien : l'option ne se propose plus. */
+  const acquisitionEnregistree = saisie.existant && idsEcritures.has(idEcritureAcquisition(saisie.id));
   const { exercice } = parametres;
   const maj = (champs: Partial<Saisie>) => setSaisie({ ...saisie, ...champs });
 
@@ -62,12 +72,13 @@ export function Immobilisations() {
 
   async function enregistrer(e: FormEvent) {
     e.preventDefault();
+    if (enCoursRef.current) return;
     setErreur('');
     const s = saisie!;
     const valeur = lireMontant(s.valeur);
     const duree = Number(s.duree.trim());
     const bien: Immobilisation = {
-      id: s.id ?? crypto.randomUUID(),
+      id: s.id,
       libelle: s.libelle.trim(),
       compte: s.compte.trim(),
       compteAmortissement: s.compteAmortissement.trim(),
@@ -76,13 +87,19 @@ export function Immobilisations() {
       dureeAnnees: s.duree.trim() === '' ? NaN : duree,
       ...(s.dateSortie ? { dateSortie: s.dateSortie } : {}),
     };
-    const acquisition = s.acquisCetteAnnee ? (s.paiement ? { modeId: s.paiement } : { aCredit: true }) : undefined;
+    const acquisition = s.acquisCetteAnnee && !acquisitionEnregistree
+      ? (s.paiement ? { modeId: s.paiement } : { aCredit: true }) : undefined;
+    enCoursRef.current = true;
+    setEnCours(true);
     try {
       await depot.enregistrerImmobilisation(bien, acquisition);
       setSaisie(vide(parametres));
       rafraichir();
     } catch (err) {
       setErreur(messageErreur(err));
+    } finally {
+      enCoursRef.current = false;
+      setEnCours(false);
     }
   }
 
@@ -125,7 +142,7 @@ export function Immobilisations() {
       </section>
 
       <form className="carte formulaire" onSubmit={enregistrer} noValidate>
-        <h2>{saisie.id ? 'Modifier le bien' : 'Ajouter un bien'}</h2>
+        <h2>{saisie.existant ? 'Modifier le bien' : 'Ajouter un bien'}</h2>
         <label className="champ">
           <span>Libellé</span>
           <input value={saisie.libelle} onChange={(e) => maj({ libelle: e.target.value })} />
@@ -158,11 +175,15 @@ export function Immobilisations() {
           <span>Date de sortie (facultative)</span>
           <input type="date" value={saisie.dateSortie} onChange={(e) => maj({ dateSortie: e.target.value })} />
         </label>
-        <label className="choix-simple">
-          <input type="checkbox" checked={saisie.acquisCetteAnnee} onChange={(e) => maj({ acquisCetteAnnee: e.target.checked })} />
-          <span>Acquis cette année</span>
-        </label>
-        {saisie.acquisCetteAnnee && (
+        {acquisitionEnregistree ? (
+          <p className="aide">L'écriture d'acquisition de ce bien est déjà enregistrée ; elle suit ses modifications.</p>
+        ) : (
+          <label className="choix-simple">
+            <input type="checkbox" checked={saisie.acquisCetteAnnee} onChange={(e) => maj({ acquisCetteAnnee: e.target.checked })} />
+            <span>Acquis cette année</span>
+          </label>
+        )}
+        {saisie.acquisCetteAnnee && !acquisitionEnregistree && (
           <fieldset className="champ choix">
             <legend>Paiement de l'acquisition</legend>
             {parametres.modesPaiement.map((m) => (
@@ -179,8 +200,8 @@ export function Immobilisations() {
         )}
         {erreur && <p role="alert" className="erreur">{erreur}</p>}
         <div className="actions">
-          <button type="submit" className="bouton">Enregistrer le bien</button>
-          {saisie.id && (
+          <button type="submit" className="bouton" disabled={enCours}>Enregistrer le bien</button>
+          {saisie.existant && (
             <button type="button" className="bouton secondaire" onClick={() => { setErreur(''); setSaisie(vide(parametres)); }}>
               Annuler
             </button>

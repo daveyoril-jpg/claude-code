@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { useDepot, useVersion } from '../DepotContext';
 import { lireMontant } from '../../domain/montant';
 import type { ChiffresN1 } from '../../domain/n1-validation';
@@ -9,6 +9,9 @@ const GROUPES: { titre: string; rubriques: Rubrique[] }[] = [
   { titre: 'Compte de résultat', rubriques: RUBRIQUES.filter((r) => r.etat === 'resultat') },
   { titre: 'Tableau des flux de trésorerie', rubriques: RUBRIQUES_TFT },
 ];
+
+const memesChiffres = (a: ChiffresN1, b: ChiffresN1) =>
+  Object.keys(a).length === Object.keys(b).length && Object.entries(a).every(([code, m]) => b[code] === m);
 
 /**
  * Chiffres N-1 du premier exercice (écritures de l'exercice précédent absentes) : montants entiers par rubrique
@@ -22,9 +25,14 @@ export function SaisieN1({ annee, valeurs }: { annee: string; valeurs: ChiffresN
   );
   const [erreur, setErreur] = useState('');
   const [succes, setSucces] = useState('');
+  const [enCours, setEnCours] = useState(false);
+  const enCoursRef = useRef(false);
+  /** Derniers chiffres enregistrés : un second appui, même après la fin du premier envoi, ne réécrit rien. */
+  const enregistres = useRef<ChiffresN1>(valeurs ?? {});
 
   async function enregistrer(e: FormEvent) {
     e.preventDefault();
+    if (enCoursRef.current) return;
     setErreur(''); setSucces('');
     const chiffres: ChiffresN1 = {};
     for (const [code, texte] of Object.entries(saisie)) {
@@ -33,12 +41,19 @@ export function SaisieN1({ annee, valeurs }: { annee: string; valeurs: ChiffresN
       if (m === null) return setErreur(`Montant invalide pour la rubrique ${code} : entrez un nombre entier.`);
       chiffres[code] = m;
     }
+    if (memesChiffres(chiffres, enregistres.current)) return setSucces('Chiffres N-1 enregistrés.');
+    enCoursRef.current = true;
+    setEnCours(true);
     try {
       await depot.ecrireN1(annee, chiffres);
+      enregistres.current = chiffres;
       setSucces('Chiffres N-1 enregistrés.');
       rafraichir();
     } catch (err) {
       setErreur(messageErreur(err));
+    } finally {
+      enCoursRef.current = false;
+      setEnCours(false);
     }
   }
 
@@ -66,7 +81,7 @@ export function SaisieN1({ annee, valeurs }: { annee: string; valeurs: ChiffresN
         ))}
         {erreur && <p role="alert" className="erreur">{erreur}</p>}
         {succes && <p role="status" className="succes">{succes}</p>}
-        <div className="actions"><button type="submit" className="bouton">Enregistrer les chiffres N-1</button></div>
+        <div className="actions"><button type="submit" className="bouton" disabled={enCours}>Enregistrer les chiffres N-1</button></div>
       </form>
     </details>
   );
