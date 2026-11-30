@@ -10,6 +10,7 @@ Application web installable (PWA) en français pour tenir la comptabilité d'une
 - **Importer** : import d'un fichier Excel ou CSV avec correspondance des colonnes mémorisée, aperçu, détection des doublons ; un modèle est téléchargeable.
 - **Comptabilité** : journal, grand livre et balance, avec export Excel (`comptabilite-officine.xlsx`).
 - **Paramètres** : comptes, catégories, modes de paiement, régime fiscal, TVA : rien n'est figé, tout est modifiable.
+- **Immobilisations**, **Clôture** et **États financiers** : registre des biens et amortissements, clôture de l'exercice, bilan, compte de résultat, TFT et notes annexes (voir ci-dessous). Ces écrans sont réservés au propriétaire et au comptable, et s'ouvrent depuis l'accueil.
 - Fonctionne **hors ligne** une fois chargée (service worker).
 
 Les montants sont en FCFA (XAF), en nombres entiers.
@@ -27,10 +28,11 @@ L'application est servie sur http://localhost:5173.
 
 ```sh
 npm test                      # tests unitaires et d'interface (Vitest)
+npm run test:sql              # règles de sécurité de la base
 npm run e2e -- --trace off    # parcours complet sur mobile (360×740) et ordinateur (1280×800)
 ```
 
-Le test de bout en bout (Playwright, Chromium) construit l'application, la sert sur le port 4173 puis déroule : bilan d'ouverture, vente du jour, achat à crédit, import Excel, balance équilibrée, export Excel, rechargement, saisie hors ligne, et vérifie l'absence de défilement horizontal à 360 px. Les navigateurs Playwright doivent être déjà installés.
+Le test de bout en bout (Playwright, Chromium) construit l'application, la sert sur le port 4173 puis déroule : bilan d'ouverture, vente du jour, achat à crédit, import Excel, balance équilibrée, export Excel, rechargement, saisie hors ligne, et vérifie l'absence de défilement horizontal à 360 px. Un second parcours (`e2e/cloture-etats.spec.ts`) déroule l'exercice complet : bilan d'ouverture, ventes, achat, dépense, immobilisation acquise en juillet, clôture avec stock final, états aux contrôles verts, exports PDF et Excel, puis refus d'une opération datée dans l'exercice clôturé. Les navigateurs Playwright doivent être déjà installés.
 
 ## Construire
 
@@ -39,10 +41,30 @@ npm run build     # vérification des types puis build de production dans dist/
 npx vite preview  # aperçu local du build
 ```
 
+## Clôture de l'exercice
+
+Écran **Clôture** (réservé au propriétaire et au comptable). L'assistant compte quatre étapes :
+
+1. **Vérifications** : les écritures sont équilibrées, il n'y a pas de modification en attente ou refusée, etc. Tant qu'une vérification échoue, on ne peut pas continuer.
+2. **Stock final** : saisissez la valeur du stock compté à la fin de l'exercice (0 s'il n'y en a pas).
+3. **Aperçu** : écritures d'inventaire proposées (variation de stock, dotations aux amortissements), résultat avant et après inventaire.
+4. **Affectation du résultat** : compte proposé (104 pour une entreprise individuelle ; 131 bénéfice ou 139 perte pour une société), modifiable. Un message demande de confirmer.
+
+**La clôture est définitive** : l'exercice passe en lecture seule, il ne peut pas être rouvert, et toute opération datée dans la période clôturée est refusée (« période clôturée »). Le nouvel exercice reprend les soldes par une écriture à nouveau. Avant de clôturer, enregistrez vos biens dans **Immobilisations** (date d'acquisition, valeur, durée) : les dotations en sont calculées.
+
+## États financiers
+
+Écran **États financiers** (réservé au propriétaire et au comptable). Choisissez l'exercice (en cours ou clôturé) et le système : **système normal** (bilan, compte de résultat, TFT, notes annexes) ou **système minimal de trésorerie (SMT)** (recettes et dépenses). L'application propose le système selon le chiffre d'affaires et le seuil du SMT réglé dans les Paramètres.
+
+- Les états se calculent **uniquement à partir de la balance** de l'exercice ; aucun montant n'est saisi à la main.
+- **Contrôles** affichés avec les états : total actif = total passif ; résultat net du bilan = résultat net du compte de résultat ; trésorerie de fin du TFT = trésorerie actif moins trésorerie passif.
+- **Exports** : boutons « Exporter en PDF » et « Exporter en Excel » (`comptes-annuels-<année>.pdf` et `.xlsx`). **L'export est refusé tant qu'un contrôle échoue** ; le message indique l'écart à corriger. Chaque export porte la mention : « Document préparé avec Officine OHADA — à faire vérifier par un professionnel avant tout dépôt. »
+- **Premier exercice (chiffres N-1)** : sans exercice précédent dans l'application, le compte de résultat et le TFT du système normal demandent les chiffres N-1, à saisir une fois dans l'écran (« Enregistrer les chiffres N-1 »). Le bilan d'ouverture fournit le bilan N-1.
+
 ## Limites actuelles
 
 - **Sans configuration en ligne, les données restent sur l'appareil** (IndexedDB du navigateur). Lorsque la synchronisation est configurée (voir « Mise en ligne » ci-dessous) et qu'un compte est créé, les données se synchronisent entre appareils et sont conservées sur le serveur ; sinon l'application se comporte comme avant. L'application demande au navigateur un stockage persistant ; s'il le refuse, l'accueil le signale. Vider les données du navigateur efface la copie locale : téléchargez régulièrement une sauvegarde (voir « Sauvegardes »).
-- La clôture de l'exercice et les états SYSCOHADA restent à venir (plan 3), la DSF Gabon aussi (plan 4).
+- La **DSF Gabon** (entreprise individuelle, régime simplifié) viendra au plan 4, après vérification des modèles DGI 2026. Les **notes annexes** sont partielles (les 37 notes ne sont pas toutes produites). Réévaluations, cessions détaillées d'immobilisations et provisions restent à ajouter selon les besoins du comptable. Les états sont des documents préparés par l'application : **à faire vérifier par un professionnel (expert-comptable) avant tout dépôt.**
 - Excel : la bibliothèque `xlsx` est figée en version **0.18.5** (dernière version publiée sur npm ; les versions plus récentes ne sont distribuées que par cdn.sheetjs.com). Elle sert à lire les fichiers que l'utilisateur choisit lui-même d'importer (opérations, sauvegarde à restaurer) et à écrire les fichiers qu'il télécharge (modèle de saisie, export comptable, sauvegarde).
 - Taux et statut de TVA des médicaments : valeurs par défaut à vérifier (statut « à vérifier », exonéré par défaut), modifiables dans les Paramètres.
 
