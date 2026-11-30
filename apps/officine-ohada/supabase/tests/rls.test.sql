@@ -582,6 +582,65 @@ begin
 end
 $$;
 
+-- 10 bis. Immobilisations (migration 0002) ------------------------------------
+-- Le registre est réservé au propriétaire et au comptable ; la saisie est refusée.
+:en_C
+do $$
+begin
+  perform tests.refus_attendu(tests.x(),
+    '[{"table":"immobilisations","cle":"immo-c","maj":"000000000000075-0000-c","donnees":{"libelle":"Frigo","dateAcquisition":"2026-07-01","valeurOrigine":1200000}}]',
+    '[{"table":"immobilisations","cle":"immo-c","motif":"role_insuffisant"}]', 'C ne crée pas d''immobilisation');
+  perform tests.refus_attendu(tests.x(),
+    '[{"table":"immobilisations","cle":"immo-d","maj":"999999999999999-0000-c","donnees":null}]',
+    '[{"table":"immobilisations","cle":"immo-d","motif":"role_insuffisant"}]', 'C ne supprime pas d''immobilisation');
+end
+$$;
+
+:en_D
+do $$
+begin
+  perform tests.refus_attendu(tests.x(), '[
+    {"table":"immobilisations","cle":"immo-d","maj":"000000000000076-0000-d","donnees":{"id":"immo-d","libelle":"Frigo","compte":"2441","dateAcquisition":"2026-07-01","valeurOrigine":1200000,"dureeAnnees":5}},
+    {"table":"ecritures","cle":"acq-immo-d","maj":"000000000000076-0000-d","donnees":{"date":"2026-07-01","operationId":null,"journal":"OD"}}
+  ]', '[]', 'D enregistre une immobilisation et son écriture d''acquisition');
+  perform tests.verifier(
+    (select (donnees->>'valeurOrigine')::int = 1200000 and auteur = auth.uid() from enregistrements
+      where officine_id = tests.x() and table_nom = 'immobilisations' and cle = 'immo-d'),
+    'l''immobilisation de D est stockée');
+  perform tests.refus_attendu(tests.x(), '[
+    {"table":"immobilisations","cle":"v0","maj":"000000000000076-0001-d","donnees":{"dateAcquisition":"2026-07-01","valeurOrigine":0}},
+    {"table":"immobilisations","cle":"vdec","maj":"000000000000076-0001-d","donnees":{"dateAcquisition":"2026-07-01","valeurOrigine":10.5}},
+    {"table":"immobilisations","cle":"vtexte","maj":"000000000000076-0001-d","donnees":{"dateAcquisition":"2026-07-01","valeurOrigine":"1000"}},
+    {"table":"immobilisations","cle":"vabs","maj":"000000000000076-0001-d","donnees":{"dateAcquisition":"2026-07-01"}},
+    {"table":"immobilisations","cle":"dmal","maj":"000000000000076-0001-d","donnees":{"dateAcquisition":"2026-02-30","valeurOrigine":1000}},
+    {"table":"immobilisations","cle":"dabs","maj":"000000000000076-0001-d","donnees":{"valeurOrigine":1000}}
+  ]', '[
+    {"table":"immobilisations","cle":"v0","motif":"changement_invalide"},
+    {"table":"immobilisations","cle":"vdec","motif":"changement_invalide"},
+    {"table":"immobilisations","cle":"vtexte","motif":"changement_invalide"},
+    {"table":"immobilisations","cle":"vabs","motif":"changement_invalide"},
+    {"table":"immobilisations","cle":"dmal","motif":"changement_invalide"},
+    {"table":"immobilisations","cle":"dabs","motif":"changement_invalide"}
+  ]', 'valeur d''origine entière positive et date d''acquisition valide exigées');
+  perform tests.verifier(
+    (select count(*) from enregistrements where officine_id = tests.x() and table_nom = 'immobilisations') = 1,
+    'rien n''est écrit des immobilisations invalides');
+end
+$$;
+
+:en_A
+do $$
+begin
+  perform tests.refus_attendu(tests.x(),
+    '[{"table":"immobilisations","cle":"immo-d","maj":"000000000000077-0000-a","donnees":null}]',
+    '[]', 'A supprime une immobilisation');
+  perform tests.verifier(
+    (select donnees is null from enregistrements
+      where officine_id = tests.x() and table_nom = 'immobilisations' and cle = 'immo-d'),
+    'la suppression de A est enregistrée');
+end
+$$;
+
 -- 11. Retrait d'un membre ----------------------------------------------------
 :en_A
 do $$

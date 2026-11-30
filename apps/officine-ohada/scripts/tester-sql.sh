@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Teste la migration Supabase sur le PostgreSQL 16 local, dans une base jetable.
+# Teste les migrations Supabase sur le PostgreSQL 16 local, dans une base jetable.
 set -euo pipefail
 
 racine="$(cd "$(dirname "$0")/.." && pwd)"
@@ -34,4 +34,5 @@ psql_pg -d postgres -c "create database \"$base\""
 # Les fichiers passent par l'entrée standard : l'utilisateur postgres n'a pas à lire le dépôt.
 psql_pg -d "$base" < "$racine/supabase/tests/stub-supabase.sql"
 psql_pg -d "$base" < "$racine/supabase/migrations/0001_officine.sql"
+psql_pg -d "$base" < "$racine/supabase/migrations/0002_immobilisations.sql"
 psql_pg -d "$base" < "$racine/supabase/tests/rls.test.sql"

@@ -1,11 +1,14 @@
 import { BaseOfficine, CLE_APPAREIL, TABLES_DONNEES, type LigneParametres, type Meta, type Stocke } from './db';
 import { ErreurSaisie, genererEcriture, memeImputation } from '../domain/ecritures';
 import { categoriesParDefaut } from '../domain/categories';
+import {
+  COMPTE_FOURNISSEURS_INVESTISSEMENT, ecritureAcquisition, idEcritureAcquisition, verifierImmobilisation,
+} from '../domain/immobilisations';
 import { ecritureOuverture, type SoldeOuverture } from '../domain/ouverture';
 import { formaterDate, lireDate, type Montant } from '../domain/montant';
 import { parametresParDefaut } from '../domain/parametres';
 import { planComptableParDefaut } from '../domain/plan-comptable';
-import type { Categorie, Compte, Ecriture, Operation, Parametres, TypeOperation } from '../domain/types';
+import type { Categorie, Compte, Ecriture, Immobilisation, Operation, Parametres, TypeOperation } from '../domain/types';
 import { Horloge, MAJ_DEFAUT, type EntreeFile, type NomTable } from '../sync/horloge';
 import type { Changement, Refus } from '../sync/serveur';
 
@@ -73,24 +76,25 @@ export class Depot {
    */
   async detacherOfficine(): Promise<void> {
     const { db } = this;
-    await db.transaction('rw', [db.parametres, db.comptes, db.categories, db.operations, db.ecritures, db.meta, db.file_sync], async () => {
+    await db.transaction('rw', [db.parametres, db.comptes, db.categories, db.operations, db.ecritures, db.immobilisations, db.meta, db.file_sync], async () => {
       if ((await db.file_sync.count()) > 0) {
         throw new ErreurSaisie('Des modifications ne sont pas encore envoyées. Reconnectez-vous et synchronisez d\'abord.');
       }
-      await Promise.all([db.operations.clear(), db.ecritures.clear()]);
+      await Promise.all([db.operations.clear(), db.ecritures.clear(), db.immobilisations.clear()]);
       await Depot.reinitialiserReglages(db);
       await db.meta.bulkDelete([CLE_CLOTURE, ...CLES_OFFICINE]);
     });
   }
 
   /**
-   * Avant de rejoindre une officine (appareil sans opération ni écriture) : réglages remis par défaut
-   * (`maj` « défaut », donc ceux de l'officine l'emportent), clôture locale effacée, file d'envoi vidée.
+   * Avant de rejoindre une officine (appareil sans opération, écriture ni immobilisation) : réglages remis
+   * par défaut (`maj` « défaut », donc ceux de l'officine l'emportent), clôture locale effacée, file d'envoi vidée.
    */
   async preparerAdhesion(): Promise<void> {
     const { db } = this;
-    await db.transaction('rw', [db.parametres, db.comptes, db.categories, db.meta, db.file_sync], async () => {
+    await db.transaction('rw', [db.parametres, db.comptes, db.categories, db.immobilisations, db.meta, db.file_sync], async () => {
       await Depot.reinitialiserReglages(db);
+      await db.immobilisations.clear();
       await db.meta.bulkDelete([CLE_CLOTURE, CLE_CURSEUR, CLE_REFUS]);
       await db.file_sync.clear();
     });
@@ -257,8 +261,8 @@ export class Depot {
    */
   async toutMettreEnFile(): Promise<void> {
     const { db } = this;
-    await db.transaction('rw', [db.parametres, db.comptes, db.categories, db.operations, db.ecritures, db.meta, db.file_sync], async () => {
-      for (const t of ['parametres', 'comptes', 'categories', 'operations', 'ecritures'] as const) {
+    await db.transaction('rw', [db.parametres, db.comptes, db.categories, db.operations, db.ecritures, db.immobilisations, db.meta, db.file_sync], async () => {
+      for (const t of ['parametres', 'comptes', 'categories', 'operations', 'ecritures', 'immobilisations'] as const) {
         await db.table(t).toCollection().modify((l: { maj: string }) => {
           if (l.maj === MAJ_DEFAUT) l.maj = this.horloge.suivant();
         });
@@ -269,6 +273,7 @@ export class Depot {
         ...(await db.categories.toArray()).map((l) => ({ table: 'categories' as const, cle: l.id, maj: l.maj })),
         ...(await db.operations.toArray()).map((l) => ({ table: 'operations' as const, cle: l.id, maj: l.maj })),
         ...(await db.ecritures.toArray()).map((l) => ({ table: 'ecritures' as const, cle: l.id, maj: l.maj })),
+        ...(await db.immobilisations.toArray()).map((l) => ({ table: 'immobilisations' as const, cle: l.id, maj: l.maj })),
         ...(await db.meta.toArray()).filter((l) => META_SYNCHRONISEES.has(l.cle))
           .map((l) => ({ table: 'meta' as const, cle: l.cle, maj: l.maj })),
       ];
@@ -419,6 +424,58 @@ export class Depot {
 
   ecritures(): Promise<Stocke<Ecriture>[]> { return this.db.ecritures.toArray(); }
 
+  immobilisations(): Promise<Stocke<Immobilisation>[]> { return this.db.immobilisations.toArray(); }
+
+  /**
+   * Ajoute ou modifie un bien du registre. Avec `acquisition` (bien acquis dans l'exercice ouvert), son écriture
+   * OD d'acquisition `acq-<id>` est générée : débit du compte du bien, crédit du compte du mode de paiement ou du
+   * 481 si `aCredit`. Sans `acquisition`, une écriture d'acquisition existante suit le bien (même contrepartie).
+   * L'écriture n'est réécrite que si sa date ou ses lignes changent, et jamais dans une période clôturée.
+   * Bien et écriture partagent le même `maj` et sont mis en file ensemble.
+   */
+  async enregistrerImmobilisation(i: Immobilisation, acquisition?: { modeId?: string; aCredit?: boolean }): Promise<void> {
+    const { maj: _maj, ...bien } = i;
+    verifierImmobilisation(bien);
+    const { db } = this;
+    await db.transaction('rw', [db.immobilisations, db.ecritures, db.parametres, db.meta, db.file_sync], async () => {
+      const existante = await db.ecritures.get(idEcritureAcquisition(bien.id));
+      let ecriture: Ecriture | undefined;
+      if (acquisition) {
+        const parametres = await this.parametres();
+        const { debut, fin } = parametres.exercice;
+        if (bien.dateAcquisition < debut || bien.dateAcquisition > fin) {
+          throw new ErreurSaisie(`L'écriture d'acquisition n'est possible que pour un bien acquis dans l'exercice ouvert (${formaterDate(debut)} – ${formaterDate(fin)}).`);
+        }
+        ecriture = ecritureAcquisition(bien, Depot.contrepartieAcquisition(acquisition, parametres));
+      } else if (existante) {
+        const contrepartie = existante.lignes.find((l) => l.credit > 0)?.compte ?? COMPTE_FOURNISSEURS_INVESTISSEMENT;
+        ecriture = ecritureAcquisition(bien, contrepartie);
+      }
+      if (ecriture && existante && existante.date === ecriture.date
+        && JSON.stringify(existante.lignes) === JSON.stringify(ecriture.lignes)) {
+        ecriture = undefined; // inchangée : ni réécrite, ni bloquée par une clôture
+      }
+      if (ecriture) await this.verifierPeriode(ecriture.date, ...(existante ? [existante.date] : []));
+      const maj = this.horloge.suivant();
+      await db.immobilisations.put({ ...bien, maj });
+      await this.enFile('immobilisations', bien.id, maj);
+      if (ecriture) {
+        await db.ecritures.put({ ...ecriture, maj });
+        await this.enFile('ecritures', ecriture.id, maj);
+      }
+    });
+  }
+
+  private static contrepartieAcquisition(acquisition: { modeId?: string; aCredit?: boolean }, p: Parametres): string {
+    if (acquisition.aCredit) return COMPTE_FOURNISSEURS_INVESTISSEMENT;
+    if (!acquisition.modeId) {
+      throw new ErreurSaisie('Indiquez le mode de paiement de l\'acquisition, ou précisez qu\'elle est à crédit.');
+    }
+    const mode = p.modesPaiement.find((m) => m.id === acquisition.modeId);
+    if (!mode) throw new ErreurSaisie(`Le mode de paiement « ${acquisition.modeId} » est inconnu.`);
+    return mode.compte;
+  }
+
   async enregistrerOuverture(soldes: SoldeOuverture[], date: string): Promise<{ ecart: Montant }> {
     const { ecriture, ecart } = ecritureOuverture(soldes, date);
     const { db } = this;
@@ -442,20 +499,23 @@ export class Depot {
     return new Set(ops.map((o) => o.empreinteImport).filter((e): e is string => !!e));
   }
 
-  /** Dépôt « non vide » : au moins une opération ou une écriture (les valeurs par défaut ne comptent pas). */
+  /** Dépôt « non vide » : au moins une opération, écriture ou immobilisation (les valeurs par défaut ne comptent pas). */
   async estVide(): Promise<boolean> {
-    return (await this.db.operations.count()) === 0 && (await this.db.ecritures.count()) === 0;
+    const { db } = this;
+    return (await db.operations.count()) === 0 && (await db.ecritures.count()) === 0
+      && (await db.immobilisations.count()) === 0;
   }
 
   /** Contenu brut de toutes les tables (`maj` compris, file d'envoi exclue), pour la sauvegarde. */
   async exporterTout(): Promise<DonneesDepot> {
     const { db } = this;
-    return db.transaction('r', [db.parametres, db.comptes, db.categories, db.operations, db.ecritures, db.meta], async () => ({
+    return db.transaction('r', [db.parametres, db.comptes, db.categories, db.operations, db.ecritures, db.immobilisations, db.meta], async () => ({
       parametres: await db.parametres.toArray(),
       comptes: await db.comptes.toArray(),
       categories: await db.categories.toArray(),
       operations: await db.operations.toArray(),
       ecritures: await db.ecritures.toArray(),
+      immobilisations: await db.immobilisations.toArray(),
       meta: await db.meta.toArray(),
     }));
   }
@@ -479,7 +539,7 @@ export class Depot {
       if (r.maj) this.horloge.observer(r.maj);
       return { ...r, maj: r.maj ?? this.horloge.suivant() };
     });
-    await db.transaction('rw', [db.parametres, db.comptes, db.categories, db.operations, db.ecritures, db.meta], async () => {
+    await db.transaction('rw', [db.parametres, db.comptes, db.categories, db.operations, db.ecritures, db.immobilisations, db.meta], async () => {
       await this.verifierHorsOfficine();
       if (!(await this.estVide())) throw new ErreurSaisie('Restauration impossible : le dépôt est non vide.');
       const locales = (await db.meta.toArray()).filter((m) => CLES_APPAREIL.has(m.cle));
@@ -489,6 +549,7 @@ export class Depot {
       await db.categories.bulkPut(avecMaj(d.categories));
       await db.operations.bulkPut(avecMaj(d.operations));
       await db.ecritures.bulkPut(avecMaj(d.ecritures));
+      await db.immobilisations.bulkPut(avecMaj(d.immobilisations));
       await db.meta.bulkPut([...avecMaj(d.meta.filter((m) => !CLES_APPAREIL.has(m.cle))), ...locales]);
     });
   }
@@ -500,6 +561,7 @@ export interface DonneesDepot {
   categories: Stocke<Categorie>[];
   operations: Stocke<Operation>[];
   ecritures: Stocke<Ecriture>[];
+  immobilisations: Stocke<Immobilisation>[];
   meta: Meta[];
 }
 

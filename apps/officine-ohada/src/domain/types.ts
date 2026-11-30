@@ -54,3 +54,18 @@ export interface Ecriture {
   libelle: string;
   lignes: LigneEcriture[];
 }
+
+/** Bien inscrit au registre des immobilisations (amortissement linéaire). */
+export interface Immobilisation {
+  id: string;
+  libelle: string;
+  /** Compte d'immobilisation (classe 2, hors 28/29). */
+  compte: string;
+  /** Compte d'amortissement (28x). */
+  compteAmortissement: string;
+  dateAcquisition: string;
+  valeurOrigine: Montant;
+  dureeAnnees: number;
+  dateSortie?: string;
+  maj?: string;
+}

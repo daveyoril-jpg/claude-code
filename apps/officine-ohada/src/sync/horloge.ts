@@ -1,5 +1,5 @@
 /** Tables locales synchronisables. */
-export type NomTable = 'parametres' | 'comptes' | 'categories' | 'operations' | 'ecritures' | 'meta';
+export type NomTable = 'parametres' | 'comptes' | 'categories' | 'operations' | 'ecritures' | 'immobilisations' | 'meta';
 
 /** Entrée de la file d'envoi : l'enregistrement (table, clé) a changé à `maj`. Absent à l'envoi = supprimé. */
 export interface EntreeFile { n?: number; table: NomTable; cle: string; maj: string }

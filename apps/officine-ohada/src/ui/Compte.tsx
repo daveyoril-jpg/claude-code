@@ -22,6 +22,7 @@ const LIBELLES_TABLES: Record<NomTable, string> = {
   parametres: 'Paramètres',
   comptes: 'Compte',
   categories: 'Catégorie',
+  immobilisations: 'Immobilisation',
   meta: 'Clôture',
 };
 

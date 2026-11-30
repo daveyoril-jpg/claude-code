@@ -1,7 +1,7 @@
 import * as XLSX from 'xlsx';
 import type { Depot, DonneesDepot, DonneesImportees } from '../data/depot';
 import { ErreurSaisie, estEquilibree } from '../domain/ecritures';
-import type { Ecriture, Operation } from '../domain/types';
+import type { Ecriture, Immobilisation, Operation } from '../domain/types';
 import { versClasseur } from './excel';
 
 const VERSION_FORMAT = 1;
@@ -17,9 +17,12 @@ const COLONNES_JSON: Record<Table, string[]> = {
   categories: [],
   operations: ['repartition'],
   ecritures: ['lignes'],
+  immobilisations: [],
 };
 
 const TABLES = Object.keys(COLONNES_JSON) as Table[];
+/** Feuilles absentes des sauvegardes antérieures : lues comme vides. */
+const FEUILLES_FACULTATIVES = new Set<string>(['immobilisations']);
 
 function lireJson(v: unknown, feuille: string, colonne: string): unknown {
   try {
@@ -88,12 +91,17 @@ function verifier(d: DonneesImportees): void {
       throw new ErreurSaisie(`Sauvegarde corrompue : l'écriture ${e.id} renvoie à une opération absente.`);
     }
   }
+  for (const i of d.immobilisations as Partial<Immobilisation>[]) {
+    if (!i.id || !i.dateAcquisition || typeof i.valeurOrigine !== 'number' || typeof i.dureeAnnees !== 'number') {
+      throw new ErreurSaisie('Sauvegarde corrompue : une immobilisation n\'a pas d\'identifiant, de date, de valeur ou de durée.');
+    }
+  }
 }
 
 export async function restaurerSauvegarde(d: Depot, donnees: ArrayBuffer): Promise<void> {
   await d.verifierHorsOfficine();
   if (!(await d.estVide())) {
-    throw new ErreurSaisie('Restauration impossible : le dépôt est non vide (des opérations ou écritures existent déjà).');
+    throw new ErreurSaisie('Restauration impossible : le dépôt est non vide (des opérations, écritures ou immobilisations existent déjà).');
   }
   let wb: XLSX.WorkBook;
   try {
@@ -102,14 +110,14 @@ export async function restaurerSauvegarde(d: Depot, donnees: ArrayBuffer): Promi
     throw new ErreurSaisie('Fichier de sauvegarde illisible.');
   }
   for (const nom of [...TABLES, 'meta']) {
-    if (!wb.Sheets[nom]) throw new ErreurSaisie(`Sauvegarde incomplète : la feuille « ${nom} » est absente.`);
+    if (!wb.Sheets[nom] && !FEUILLES_FACULTATIVES.has(nom)) throw new ErreurSaisie(`Sauvegarde incomplète : la feuille « ${nom} » est absente.`);
   }
   const meta = depuisFeuille(wb.Sheets['meta'], ['valeur'], 'meta') as { cle: string; valeur: unknown }[];
   const version = meta.find((m) => m.cle === CLE_FORMAT)?.valeur;
   if (version !== VERSION_FORMAT) {
     throw new ErreurSaisie(`Version de sauvegarde inconnue : ${String(version ?? 'absente')}.`);
   }
-  const lire = (t: Table) => depuisFeuille(wb.Sheets[t], COLONNES_JSON[t], t);
+  const lire = (t: Table) => (wb.Sheets[t] ? depuisFeuille(wb.Sheets[t], COLONNES_JSON[t], t) : []);
   const tout = {
     parametres: lire('parametres'),
     comptes: lire('comptes'),
@@ -117,6 +125,7 @@ export async function restaurerSauvegarde(d: Depot, donnees: ArrayBuffer): Promi
     operations: lire('operations'),
     // Une cellule vide est une écriture sans opération (ouverture) : null, pas absent.
     ecritures: lire('ecritures').map((e) => ({ ...e, operationId: e.operationId ?? null })),
+    immobilisations: lire('immobilisations'),
     meta: meta.filter((m) => m.cle !== CLE_FORMAT),
   } as unknown as DonneesImportees;
   verifier(tout);

@@ -22,7 +22,13 @@ function dateValide(v: unknown): v is string {
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
 }
 
-type Donnees = { date?: unknown; valeur?: unknown; operationId?: string | null } | null;
+type Donnees = {
+  date?: unknown; valeur?: unknown; operationId?: string | null; valeurOrigine?: unknown; dateAcquisition?: unknown;
+} | null;
+
+/** Immobilisation recevable : valeur d'origine entière positive et date d'acquisition valide (comme 0002). */
+const immobilisationValide = (d: NonNullable<Donnees>) => typeof d.valeurOrigine === 'number'
+  && Number.isSafeInteger(d.valeurOrigine) && d.valeurOrigine > 0 && dateValide(d.dateAcquisition);
 
 /**
  * Serveur en mémoire pour les tests, mêmes règles que la version SQL hors rôles et format de `maj` :
@@ -69,6 +75,7 @@ export class ServeurMemoire implements ServeurDistant {
       const estCloture = c.table === 'meta' && c.cle === 'dateCloture';
       if (!motif && d && (c.table === 'operations' || c.table === 'ecritures') && !dateValide(d.date)) motif = 'changement_invalide';
       if (!motif && estCloture && (!d || !dateValide(d.valeur))) motif = 'changement_invalide';
+      if (!motif && d && c.table === 'immobilisations' && !immobilisationValide(d)) motif = 'changement_invalide';
       if (!motif && estCloture && stocke && ancien) {
         const [v, vStocke] = [d!.valeur as string, ancien.valeur as string];
         if (v < vStocke) {

@@ -62,6 +62,7 @@ Vous aurez besoin d'une adresse e-mail et du dépôt de l'application (un dével
 6. Cliquez sur « Create new project » et attendez que le projet soit prêt (1 à 2 minutes).
 7. Dans le menu de gauche, ouvrez **« SQL Editor »**, puis créez une nouvelle requête (« New query »).
 8. Ouvrez le fichier `supabase/migrations/0001_officine.sql` de ce dépôt, copiez **tout** son contenu, collez-le dans l'éditeur, puis cliquez sur **« Run »**. Le message de réussite (« Success ») doit apparaître. Cette étape crée les tables et les règles de sécurité : à ne faire qu'une fois.
+   Faites ensuite de même, dans une nouvelle requête, avec `supabase/migrations/0002_immobilisations.sql` (registre des immobilisations). **Base déjà créée avec une version précédente :** exécutez seulement `0002_immobilisations.sql`, une fois ; sans elle, les immobilisations envoyées sont refusées par le serveur.
 9. Ouvrez **« Authentication → Providers → Email »** et vérifiez que la connexion par e-mail est **activée** (« Enable Email provider »). Gardez la confirmation de l'adresse e-mail activée : c'est plus sûr.
 10. Ouvrez **« Project Settings → API »** et copiez deux valeurs dans un bloc-notes :
     - **Project URL** (de la forme `https://xxxx.supabase.co`) ;
