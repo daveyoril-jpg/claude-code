@@ -1,4 +1,4 @@
-import type { Exercice } from '../domain/cloture';
+import { anneeExercice, type Exercice } from '../domain/cloture';
 import { ErreurSaisie } from '../domain/ecritures';
 import { formaterMontant } from '../domain/montant';
 import type { Compte, Ecriture, Identite, Immobilisation, Parametres } from '../domain/types';
@@ -17,6 +17,8 @@ export interface DonneesEtats {
   identite: Identite;
   exercice: Exercice;
   systeme: 'normal' | 'SMT';
+  /** Exercice clôturé (année dans `exercicesClotures`) ; sinon états provisoires (inventaire non passé). */
+  cloture: boolean;
   bilan?: Bilan;
   compteResultat?: CompteResultat;
   tft?: TableauFlux;
@@ -33,7 +35,8 @@ export function assemblerEtats(
   ecritures: Ecriture[], comptes: Compte[], immobilisations: Immobilisation[], parametres: Parametres,
   exercice: Exercice, systeme: 'normal' | 'SMT', n1?: ChiffresN1,
 ): DonneesEtats {
-  const base = { identite: parametres.identite, exercice, systeme };
+  const cloture = parametres.exercicesClotures.includes(anneeExercice(exercice));
+  const base = { identite: parametres.identite, exercice, systeme, cloture };
   if (systeme === 'SMT') {
     const smt = etatRecettesDepenses(ecritures, comptes, exercice);
     return { ...base, smt, controles: smt.controles };

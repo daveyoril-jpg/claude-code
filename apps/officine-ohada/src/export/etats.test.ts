@@ -11,6 +11,7 @@ import { notes } from '../etats/notes';
 import { etatRecettesDepenses } from '../etats/smt';
 import { tft } from '../etats/tft';
 import { exporterEtatsExcel } from './etats-excel';
+import { lignesEntete, PROVISOIRE } from './etats-tableaux';
 import { exporterEtatsPdf } from './etats-pdf';
 
 const ex2026 = { debut: '2026-01-01', fin: '2026-12-31' };
@@ -106,6 +107,13 @@ describe('assemblerEtats', () => {
     expect(saisi.compteResultat!.lignes.find((l) => l.code === 'TA')!.netN1).toBe(900_000);
   });
 
+  it('cloture : vrai seulement pour un exercice clôturé', () => {
+    expect(normal().cloture).toBe(false);
+    expect(smt().cloture).toBe(false);
+    expect(normal({ exercicesClotures: ['2026'] }).cloture).toBe(true);
+    expect(normal({ exercicesClotures: ['2025'] }).cloture).toBe(false);
+  });
+
   it('système minimal : état des recettes et dépenses et son contrôle', () => {
     const d = smt();
     const e = etatRecettesDepenses(livre, comptes, ex2026);
@@ -148,7 +156,7 @@ describe('exporterEtatsExcel', () => {
     expect(actif.flat()).toContain(AVERTISSEMENT);
     expect(actif.find((l) => l[0] === 'Réf.')).toEqual(['Réf.', 'Libellé', 'Brut', 'Amort.-Dépréc.', 'Net N', 'Net N-1']);
     for (const l of d.bilan!.actif) {
-      expect(ligne(actif, l.code)).toEqual([l.code, l.libelle, l.brut ?? null, l.amort ?? null, l.net, l.netN1]);
+      expect(ligne(actif, l.code)).toEqual([l.code, l.libelle, l.brut ?? null, l.amort ?? null, l.net, l.netN1 ?? '—']);
     }
     const bz = ligne(actif, 'BZ');
     expect(typeof bz[4]).toBe('number');
@@ -156,16 +164,16 @@ describe('exporterEtatsExcel', () => {
 
     const passif = f.lignes('Bilan passif');
     expect(passif.find((l) => l[0] === 'Réf.')).toEqual(['Réf.', 'Libellé', 'N', 'N-1']);
-    for (const l of d.bilan!.passif) expect(ligne(passif, l.code)).toEqual([l.code, l.libelle, l.net, l.netN1]);
+    for (const l of d.bilan!.passif) expect(ligne(passif, l.code)).toEqual([l.code, l.libelle, l.net, l.netN1 ?? '—']);
 
     const cr = f.lignes('Compte de résultat');
-    for (const l of d.compteResultat!.lignes) expect(ligne(cr, l.code)).toEqual([l.code, l.libelle, l.net, l.netN1]);
-    // N-1 inconnu : cellule vide.
-    expect(ligne(cr, 'XI')[3]).toBeNull();
+    for (const l of d.compteResultat!.lignes) expect(ligne(cr, l.code)).toEqual([l.code, l.libelle, l.net, l.netN1 ?? '—']);
+    // N-1 inconnu : « — » (texte), pas une cellule vide.
+    expect(ligne(cr, 'XI')[3]).toBe('—');
     expect(ligne(cr, 'XI')[2]).toBe(500_000);
 
     const flux = f.lignes('TFT');
-    for (const l of d.tft!.lignes) expect(ligne(flux, l.code)).toEqual([l.code, l.libelle, l.net, l.netN1]);
+    for (const l of d.tft!.lignes) expect(ligne(flux, l.code)).toEqual([l.code, l.libelle, l.net, l.netN1 ?? '—']);
 
     const n = f.lignes('Notes');
     for (const note of d.notes!) {
@@ -176,6 +184,28 @@ describe('exporterEtatsExcel', () => {
 
     const c = f.lignes('Contrôles');
     for (const ctl of d.controles) expect(c).toContainEqual([ctl.libelle, 'OK', ctl.ecart]);
+  });
+
+  it('N-1 connu : montant numérique', () => {
+    const d = normal({ exercicesClotures: ['2025'] });
+    const cr = feuilles(exporterEtatsExcel(d)).lignes('Compte de résultat');
+    expect(ligne(cr, 'XI')[3]).toBe(0);
+  });
+
+  it('exercice non clôturé : chaque feuille porte la mention « États provisoires »', () => {
+    expect(PROVISOIRE).toBe('États provisoires — exercice non clôturé : stock final et amortissements non comptabilisés');
+    for (const d of [normal(), smt()]) {
+      const f = feuilles(exporterEtatsExcel(d));
+      for (const nom of f.noms) expect(f.lignes(nom).flat()).toContain(PROVISOIRE);
+    }
+    const clos = feuilles(exporterEtatsExcel(normal({ exercicesClotures: ['2026'] })));
+    for (const nom of clos.noms) expect(clos.lignes(nom).flat()).not.toContain(PROVISOIRE);
+  });
+
+  it('en-tête : mention provisoire avant l’unité monétaire, absente une fois l’exercice clôturé', () => {
+    const entete = lignesEntete(normal());
+    expect(entete.slice(-2)).toEqual([PROVISOIRE, 'Montants en FCFA']);
+    expect(lignesEntete(normal({ exercicesClotures: ['2026'] }))).not.toContain(PROVISOIRE);
   });
 
   it('système minimal : recettes et dépenses, puis contrôles', () => {
@@ -252,6 +282,15 @@ describe('exporterEtatsPdf', () => {
       // Plus de deux lignes de raison sociale : en-tête plus haut que l'ancien en-tête fixe.
       expect(textes.filter((t) => raisonSociale.includes(t.texte) && t.texte.length > 10).length).toBeGreaterThanOrEqual(2);
     }
+  });
+
+  it('mention « États provisoires » pour un exercice non clôturé seulement', async () => {
+    const provisoire = await textePdf(await exporterEtatsPdf(normal()));
+    const pages = Number(/\/Count (\d+)/.exec(provisoire)![1]);
+    // Découpée à la largeur imprimable : on cherche son début, présent sur chaque page.
+    expect(provisoire.split('États provisoires — exercice non clôturé').length - 1).toBe(pages);
+    const clos = await textePdf(await exporterEtatsPdf(normal({ exercicesClotures: ['2026'] })));
+    expect(clos).not.toContain('États provisoires');
   });
 
   it('système minimal : état des recettes et dépenses', async () => {

@@ -7,6 +7,7 @@ import { Etats } from './Etats';
 import { App } from './App';
 import { Depot } from '../data/depot';
 import { telecharger } from './telecharger';
+import { PROVISOIRE } from '../export/etats-tableaux';
 
 let role: 'proprietaire' | 'comptable' | 'saisie' | null = null;
 vi.mock('./SyncContext', () => ({ useSync: () => ({ role, etat: 'local', refus: [], officineId: null }) }));
@@ -131,6 +132,36 @@ describe('écran États financiers', () => {
     expect(await screen.findByText(/Exercice du 01\/06\/2026 au 31\/12\/2026/)).toBeTruthy();
     await u.selectOptions(screen.getByLabelText('Exercice'), '2027');
     expect(await screen.findByText(/Exercice du 01\/01\/2027 au 31\/12\/2027/)).toBeTruthy();
+  });
+
+  it('bandeau « États provisoires » pour l’exercice en cours seulement', async () => {
+    await monter(async (d) => {
+      await vente(d);
+      await d.cloturerExercice(0);
+      await d.ajouterOperation({
+        date: '2027-02-10', type: 'vente_jour', categorieId: 'vente_parapharmacie', libelle: 'Ventes',
+        montantTTC: 1000, repartition: [{ modeId: 'especes', montant: 1000 }], source: 'saisie',
+      });
+    });
+    const choix = await screen.findByLabelText('Exercice') as HTMLSelectElement;
+    expect(choix.value).toBe('2027');
+    expect(screen.getByText(PROVISOIRE)).toBeTruthy();
+    const u = userEvent.setup();
+    await u.selectOptions(choix, '2026');
+    await waitFor(() => expect(screen.queryByText(PROVISOIRE)).toBeNull());
+  });
+
+  it('sélectionne le dernier exercice clôturé tant que l’exercice en cours est sans mouvement', async () => {
+    await monter(async (d) => {
+      await vente(d);
+      await d.cloturerExercice(0); // seul l'à-nouveau 2027 est daté de l'exercice en cours
+    });
+    const choix = await screen.findByLabelText('Exercice') as HTMLSelectElement;
+    expect(choix.value).toBe('2026');
+    expect(screen.queryByText(PROVISOIRE)).toBeNull();
+    const u = userEvent.setup();
+    await u.selectOptions(choix, '2027');
+    expect(await screen.findByText(PROVISOIRE)).toBeTruthy();
   });
 
   it('un double appui n’enregistre les chiffres N-1 qu’une fois', async () => {

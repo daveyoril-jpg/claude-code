@@ -6,10 +6,10 @@ import type { ChiffresN1 } from '../domain/n1-validation';
 import { proposerSysteme } from '../domain/parametres';
 import type { Compte, Ecriture, Immobilisation, Parametres } from '../domain/types';
 import { assemblerEtats, AVERTISSEMENT, verifierControles } from '../etats/assembler';
-import { compteResultat, n1Calculable } from '../etats/compte-resultat';
+import { compteResultat, mouvements, n1Calculable } from '../etats/compte-resultat';
 import { exercicePrecedent } from '../etats/n1';
 import { exporterEtatsExcel } from '../export/etats-excel';
-import { sectionsEtats } from '../export/etats-tableaux';
+import { PROVISOIRE, sectionsEtats } from '../export/etats-tableaux';
 import { telecharger } from './telecharger';
 import { messageErreur } from './parametres/outils';
 import { BlocControles, TableauxEtat } from './etats/TableauxEtat';
@@ -69,7 +69,13 @@ export function Etats() {
   }, [depot, version]);
 
   const exercices = useMemo(() => (donnees ? exercicesProposes(donnees.parametres) : []), [donnees]);
-  const choix = exercices.find((e) => e.annee === annee) ?? exercices[0];
+  // Par défaut : l'exercice en cours, ou le dernier clôturé tant que l'exercice en cours est sans mouvement
+  // (à-nouveaux seuls, juste après une clôture).
+  const parDefaut = useMemo(() => {
+    if (!donnees || exercices.length < 2) return exercices[0];
+    return mouvements(donnees.ecritures, exercices[0].exercice).length === 0 ? exercices[1] : exercices[0];
+  }, [donnees, exercices]);
+  const choix = exercices.find((e) => e.annee === annee) ?? parDefaut;
 
   useEffect(() => {
     if (!choix) return;
@@ -152,6 +158,8 @@ export function Etats() {
           Exercice du {formaterDate(choix.exercice.debut)} au {formaterDate(choix.exercice.fin)} — montants en FCFA.
         </p>
       </section>
+
+      {!etats.cloture && <p className="mention" role="note">{PROVISOIRE}</p>}
 
       <BlocControles controles={etats.controles} />
 

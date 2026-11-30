@@ -22,9 +22,15 @@ const ligneActif = (l: LigneEtat): LigneTableau =>
   ({ cellules: [l.code, l.libelle, l.brut ?? null, l.amort ?? null, l.net, l.netN1], gras: l.total });
 const ligneEtat = (l: LigneEtat): LigneTableau => ({ cellules: [l.code, l.libelle, l.net, l.netN1], gras: l.total });
 
+/** Mention des états d'un exercice non clôturé (en-tête des exports, bandeau de l'écran). */
+export const PROVISOIRE = 'États provisoires — exercice non clôturé : stock final et amortissements non comptabilisés';
+
 const libelleSysteme = (s: DonneesEtats['systeme']) => (s === 'normal' ? 'Système normal' : 'Système minimal de trésorerie');
 
-/** Lignes d'en-tête (sans ligne vide) : identité de l'officine, exercice et système, unité monétaire. */
+/**
+ * Lignes d'en-tête (sans ligne vide) : identité de l'officine, exercice et système, mention « États provisoires »
+ * si l'exercice n'est pas clôturé, unité monétaire.
+ */
 export function lignesEntete(d: DonneesEtats): string[] {
   const { identite: i, exercice: e } = d;
   const lieu = [i.adresse, i.ville].map((x) => x.trim()).filter(Boolean).join(', ');
@@ -33,6 +39,7 @@ export function lignesEntete(d: DonneesEtats): string[] {
     `NIF : ${i.nif.trim() || '—'} — RCCM : ${i.rccm.trim() || '—'}`,
     [lieu, i.exploitant.trim() && `Exploitant : ${i.exploitant.trim()}`].filter(Boolean).join(' — '),
     `Exercice du ${formaterDate(e.debut)} au ${formaterDate(e.fin)} — ${libelleSysteme(d.systeme)}`,
+    d.cloture ? '' : PROVISOIRE,
     'Montants en FCFA',
   ];
   return lignes.filter(Boolean);
