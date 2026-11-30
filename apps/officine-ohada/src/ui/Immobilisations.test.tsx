@@ -28,6 +28,12 @@ async function remplir(u: U) {
 }
 
 describe('écran Immobilisations', () => {
+  it('affiche une erreur si les données ne se lisent pas', async () => {
+    vi.spyOn(Depot.prototype, 'immobilisations').mockRejectedValue(new Error('panne'));
+    await monter();
+    expect((await screen.findByRole('alert')).textContent).toMatch(/Impossible de lire les données/);
+  });
+
   it('ajoute un bien acquis cette année payé en espèces et liste dotation et valeur nette', async () => {
     const depot = await monter();
     const u = userEvent.setup();

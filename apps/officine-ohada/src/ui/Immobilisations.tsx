@@ -43,6 +43,7 @@ export function Immobilisations() {
   const [donnees, setDonnees] = useState<Donnees | null>(null);
   const [saisie, setSaisie] = useState<Saisie | null>(null);
   const [erreur, setErreur] = useState('');
+  const [erreurChargement, setErreurChargement] = useState('');
   const [enCours, setEnCours] = useState(false);
   const enCoursRef = useRef(false);
 
@@ -55,10 +56,11 @@ export function Immobilisations() {
         parametres, comptes, idsEcritures: new Set(ecritures.map((e) => e.id)),
       });
       setSaisie((s) => s ?? vide(parametres));
-    });
+    }).catch(() => { if (actif) setErreurChargement('Impossible de lire les données. Rechargez la page.'); });
     return () => { actif = false; };
   }, [depot, version]);
 
+  if (erreurChargement) return <p role="alert" className="carte erreur">{erreurChargement}</p>;
   if (!donnees || !saisie) return <p className="chargement">Chargement…</p>;
   const { biens, parametres, comptes, idsEcritures } = donnees;
   /** Une écriture d'acquisition existante suit le bien : l'option ne se propose plus. */

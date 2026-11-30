@@ -89,9 +89,11 @@ test('exercice complet : ouverture, saisies, immobilisation, clôture, états, e
   await page.getByRole('button', { name: "Clôturer l'exercice" }).click();
   await expect(page.getByRole('status')).toHaveText(`Exercice ${annee} clôturé`);
 
-  // 5. États de l'exercice clôturé : contrôles verts, exports PDF et Excel.
+  // 5. États de l'exercice clôturé (proposé par défaut : l'exercice suivant est sans mouvement), non
+  // provisoires : contrôles verts, exports PDF et Excel.
   await ouvrir(page, '/etats', 'États financiers');
-  await page.getByRole('combobox', { name: 'Exercice' }).selectOption(String(annee));
+  await expect(page.getByRole('combobox', { name: 'Exercice' })).toHaveValue(String(annee));
+  await expect(page.getByText(/^États provisoires/)).toHaveCount(0);
   await page.getByRole('combobox', { name: 'Système' }).selectOption('normal');
   const bloc = page.getByRole('region', { name: 'Contrôles' });
   await expect(bloc.locator('li.ok').first()).toBeVisible();
@@ -113,6 +115,8 @@ test('exercice complet : ouverture, saisies, immobilisation, clôture, états, e
     page.getByRole('button', { name: 'Exporter en Excel' }).click(),
   ]);
   expect(xlsx.suggestedFilename()).toBe(`comptes-annuels-${annee}.xlsx`);
+  const octetsXlsx = await readFile(await xlsx.path());
+  expect(octetsXlsx.subarray(0, 2).toString()).toBe('PK');
   await expect(page.getByRole('alert')).toHaveCount(0);
 
   // 6. Opération datée dans l'exercice clôturé : refusée.
