@@ -163,7 +163,9 @@ describe('Depot.cloturerExercice', () => {
 
   it("refuse quand la fin d'exercice est déjà dans une période clôturée", async () => {
     const d = await exercice2026();
-    await d.cloturerPeriode('2026-12-31');
+    // Verrou reçu d'un autre appareil : la clôture de période locale refuse la fin de l'exercice ouvert.
+    const maj = '900000000000000-0000-x';
+    await d.appliquerDistants([{ table: 'meta', cle: 'dateCloture', maj, donnees: { cle: 'dateCloture', valeur: '2026-12-31', maj } }]);
     await expect(d.cloturerExercice(2_300_000)).rejects.toThrow(/période clôturée/);
     expect((await d.ecritures()).some((e) => e.id.startsWith('cl-') || e.id.startsWith('an-'))).toBe(false);
   });
@@ -224,6 +226,33 @@ describe('Depot.cloturerExercice', () => {
     await expect(d.enregistrerOuverture([{ compte: '571', montant: 1, sens: 'debit' }], '2027-01-01'))
       .rejects.toBeInstanceOf(ErreurSaisie);
     expect((await d.ecritures()).some((e) => e.id === 'an-2027')).toBe(true);
+  });
+});
+
+describe('Depot.cloturerPeriode — fin de l\'exercice ouvert', () => {
+  const message = 'La clôture au 31/12/2026 se fait par la clôture de l\'exercice (écran Clôture).';
+
+  it('refuse la fin de l\'exercice ouvert et toute date postérieure, sans rien écrire', async () => {
+    const d = await exercice2026();
+    for (const date of ['2026-12-31', '2027-01-15']) {
+      await expect(d.cloturerPeriode(date)).rejects.toThrow(ErreurSaisie);
+      await expect(d.cloturerPeriode(date)).rejects.toThrow(message);
+    }
+    expect(await d.dateCloture()).toBeNull();
+    expect(await d.fileSync()).toEqual([]);
+  });
+
+  it('accepte une date antérieure à la fin ; la clôture de l\'exercice reste possible', async () => {
+    const d = await exercice2026();
+    await d.cloturerPeriode('2026-12-30');
+    expect(await d.dateCloture()).toBe('2026-12-30');
+    await d.cloturerExercice(2_300_000);
+    expect(await d.dateCloture()).toBe('2026-12-31');
+    // Exercice suivant (2027) ouvert : sa fin est refusée à son tour.
+    await expect(d.cloturerPeriode('2027-12-31')).rejects.toThrow(
+      'La clôture au 31/12/2027 se fait par la clôture de l\'exercice (écran Clôture).');
+    await d.cloturerPeriode('2027-06-30');
+    expect(await d.dateCloture()).toBe('2027-06-30');
   });
 });
 

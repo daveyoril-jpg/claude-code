@@ -369,11 +369,23 @@ export class Depot {
     return ((await this.db.meta.get(CLE_CLOTURE))?.valeur as string | undefined) ?? null;
   }
 
+  /**
+   * Verrouille les périodes jusqu'au `jusquAu` compris. Refusé à partir de la fin de l'exercice ouvert : le
+   * verrou à cette date est posé par la clôture de l'exercice (sinon elle deviendrait impossible).
+   */
   async cloturerPeriode(jusquAu: string): Promise<void> {
     if (lireDate(jusquAu) !== jusquAu) {
       throw new ErreurSaisie('Date de clôture invalide : utilisez une date réelle au format AAAA-MM-JJ.');
     }
-    await this.db.transaction('rw', [this.db.meta, this.db.file_sync], () => this.verrouiller(jusquAu, this.horloge.suivant()));
+    const { db } = this;
+    await db.transaction('rw', [db.parametres, db.meta, db.file_sync], async () => {
+      const { exercice, exercicesClotures } = await this.parametres();
+      const ouvert = !exercicesClotures.includes(anneeExercice(exercice));
+      if (jusquAu > exercice.fin || (ouvert && jusquAu === exercice.fin)) {
+        throw new ErreurSaisie(`La clôture au ${formaterDate(exercice.fin)} se fait par la clôture de l'exercice (écran Clôture).`);
+      }
+      await this.verrouiller(jusquAu, this.horloge.suivant());
+    });
   }
 
   /** Pose la date de clôture (jamais en arrière) avec ce `maj` et la met en file ; dans une transaction. */

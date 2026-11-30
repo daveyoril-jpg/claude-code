@@ -459,7 +459,7 @@ describe('Depot.appliquerDistants', () => {
   });
 
   it("ignore le verrou de période (déjà appliqué par le serveur)", async () => {
-    await tel.cloturerPeriode('2026-12-31');
+    await tel.cloturerPeriode('2026-12-30');
     const id = crypto.randomUUID();
     const maj = '900000000000000-0000-x';
     await tel.appliquerDistants([{ table: 'operations', cle: id, maj, donnees: { ...vente, id, maj } }]);
