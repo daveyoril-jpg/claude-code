@@ -46,9 +46,9 @@ const livre2026: Ecriture[] = [
 ];
 
 /** Clôture 2026 (stock final 2 300 000, dotation du frigo 120 986) puis à-nouveaux 2027 (résultat au 104). */
-const clotures = () => {
-  const p = proposerCloture(livre2026, comptes, [frigo], ex2026, 2_300_000);
-  const avecInventaire = [...livre2026, ...p.ecritures];
+const clotures = (livre = livre2026) => {
+  const p = proposerCloture(livre, comptes, [frigo], ex2026, 2_300_000);
+  const avecInventaire = [...livre, ...p.ecritures];
   const { ecriture } = ecritureANouveaux(avecInventaire, ex2026, '104');
   return [...avecInventaire, ecriture!];
 };
@@ -60,7 +60,7 @@ const ligne = (lignes: LigneEtat[], code: string) => {
 };
 const net = (lignes: LigneEtat[], code: string) => ligne(lignes, code).net;
 const TRESORERIE = 'Trésorerie TFT = trésorerie du bilan';
-const VARIATION = 'Variation de trésorerie (ZG) = variation de la trésorerie du bilan';
+const OUVERTURE = 'Trésorerie d’ouverture = trésorerie N-1 du bilan';
 const tresorerieBilan = (livre: Ecriture[], exercice = ex2026) => {
   const b = bilan(livre, comptes, exercice);
   return ligne(b.actif, 'BT').net - ligne(b.passif, 'DT').net;
@@ -108,7 +108,7 @@ describe('tableau des flux de trésorerie', () => {
     expect(tresorerieBilan(livre)).toBe(2_220_000);
     expect(controles).toEqual([
       { libelle: TRESORERIE, ok: true, ecart: 0 },
-      { libelle: VARIATION, ok: true, ecart: 0 },
+      { libelle: OUVERTURE, ok: true, ecart: 0 },
     ]);
   });
 
@@ -148,14 +148,94 @@ describe('tableau des flux de trésorerie', () => {
     expect(controles.every((c) => c.ok)).toBe(true);
   });
 
-  it('flux non monétaire non repris (dotation HAO aux provisions réglementées) : contrôles en échec avec l’écart', () => {
-    const livre = [...livre2026, ecr('prov-reg', '2026-12-31', [D('851', 40_000), C('151', 40_000)])];
+  it('flux non monétaire non repris (écart de conversion actif) : contrôle de trésorerie en échec avec l’écart', () => {
+    const livre = [...livre2026, ecr('ecart-conversion', '2026-12-31', [D('478', 10_000), C('401', 10_000)])];
     const { lignes, controles } = tft(livre, comptes, [frigo], ex2026);
-    expect(net(lignes, 'ZH')).toBe(tresorerieBilan(livre) - 40_000);
+    expect(net(lignes, 'ZH')).toBe(tresorerieBilan(livre) + 10_000);
     expect(controles).toEqual([
-      { libelle: TRESORERIE, ok: false, ecart: -40_000 },
-      { libelle: VARIATION, ok: false, ecart: -40_000 },
+      { libelle: TRESORERIE, ok: false, ecart: 10_000 },
+      { libelle: OUVERTURE, ok: true, ecart: 0 },
     ]);
+  });
+
+  it('dotation HAO (851 → 151) et quote-part de subvention virée au résultat (14 → 865) : hors CAFG, contrôles justes', () => {
+    const livre = [
+      ...livre2026,
+      ecr('prov-reg', '2026-12-31', [D('851', 40_000), C('151', 40_000)]),
+      ecr('quote-part', '2026-12-31', [D('14', 25_000), C('865', 25_000)]),
+    ];
+    const { lignes, controles } = tft(livre, comptes, [frigo], ex2026);
+    expect(net(lignes, 'FA')).toBe(20_000); // résultat 20 000 − 40 000 + 25 000, retraité
+    expect(net(lignes, 'FL')).toBe(0);
+    expect(controles.every((c) => c.ok)).toBe(true);
+  });
+
+  it('cession à crédit (485) : pas d’encaissement en 2026, FI à l’encaissement en 2027', () => {
+    const avecCession = [
+      ...livre2026,
+      ecr('cession', '2026-12-01', [D('485', 300_000), C('822', 300_000)]),
+      ecr('sortie', '2026-12-01', [D('812', 300_000), C('2441', 300_000)]),
+    ];
+    const n = tft(avecCession, comptes, [frigo], ex2026);
+    expect(net(n.lignes, 'FI')).toBe(0);
+    expect(net(n.lignes, 'FB')).toBe(0);
+    expect(net(n.lignes, 'FG')).toBe(700_000);
+    expect(net(n.lignes, 'ZB')).toBe(120_000);
+    expect(n.controles.every((c) => c.ok)).toBe(true);
+    const livre = [...clotures(avecCession), ecr('encaissement', '2027-01-15', [D('521', 300_000), C('485', 300_000)], 'BQ')];
+    const suivant = tft(livre, comptes, [frigo], ex2027);
+    expect(ligne(suivant.lignes, 'FI')).toMatchObject({ net: 300_000, netN1: 0 });
+    expect(net(suivant.lignes, 'FB')).toBe(0);
+    expect(net(suivant.lignes, 'ZH')).toBe(tresorerieBilan(livre, ex2027));
+    expect(suivant.controles.every((c) => c.ok)).toBe(true);
+  });
+
+  it('remboursement d’un dépôt de garantie (27) : encaissement en FJ', () => {
+    const livre = [...livre2026, ecr('restitution', '2026-12-15', [D('521', 50_000), C('275', 50_000)], 'BQ')];
+    const { lignes, controles } = tft(livre, comptes, [frigo], ex2026);
+    expect(net(lignes, 'FJ')).toBe(50_000);
+    expect(net(lignes, 'FH')).toBe(100_000);
+    expect(controles.every((c) => c.ok)).toBe(true);
+  });
+
+  it('société : incorporation du résultat au capital sans apport ; dividendes en FN à leur paiement', () => {
+    const livre = [
+      ecr('ouverture', '2026-01-01', [D('521', 1_000_000), C('101', 700_000), C('131', 300_000)], 'AN'),
+      ecr('incorporation', '2026-05-01', [D('131', 100_000), C('101', 100_000)]),
+      ecr('dividendes', '2026-05-01', [D('131', 200_000), C('465', 200_000)]),
+      ecr('paiement-dividendes', '2026-06-01', [D('465', 150_000), C('521', 150_000)], 'BQ'),
+    ];
+    const { lignes, controles } = tft(livre, comptes, [], ex2026);
+    expect(net(lignes, 'FK')).toBe(0);
+    expect(net(lignes, 'FN')).toBe(150_000);
+    expect(net(lignes, 'FE')).toBe(0);
+    expect(net(lignes, 'ZA')).toBe(1_000_000);
+    expect(net(lignes, 'ZH')).toBe(850_000);
+    expect(controles.every((c) => c.ok)).toBe(true);
+  });
+
+  it('perte et découvert bancaire (DR), à l’ouverture comme à la clôture', () => {
+    const livre = [
+      ecr('ouverture', '2026-01-01', [D('31', 2_000_000), D('571', 500_000), C('521', 300_000), C('104', 2_200_000)], 'AN'),
+      ecr('loyer', '2026-05-01', [D('6222', 3_000_000), C('521', 3_000_000)], 'BQ'),
+    ];
+    const { lignes, controles } = tft(livre, comptes, [], ex2026);
+    expect(net(lignes, 'ZA')).toBe(500_000 - 300_000);
+    expect(net(lignes, 'FA')).toBe(-3_000_000);
+    expect(net(lignes, 'ZH')).toBe(500_000 - 3_300_000);
+    const b = bilan(livre, comptes, ex2026);
+    expect(ligne(b.passif, 'DR').net).toBe(3_300_000);
+    expect(controles).toEqual([
+      { libelle: TRESORERIE, ok: true, ecart: 0 },
+      { libelle: OUVERTURE, ok: true, ecart: 0 },
+    ]);
+  });
+
+  it('écriture isolée datée d’avant le premier exercice : contrôle d’ouverture en échec', () => {
+    const livre = [...livre2026, ecr('virement-2025', '2025-12-20', [D('521', 10_000), C('571', 10_000)])];
+    const { controles } = tft(livre, comptes, [frigo], ex2026);
+    // Colonne N-1 du bilan = cette seule écriture : trésorerie 10 000 − 10 000 = 0, contre 500 000 à l'ouverture.
+    expect(controles[1]).toEqual({ libelle: OUVERTURE, ok: false, ecart: 500_000 });
   });
 
   it('premier exercice : N-1 null, ou saisi (totaux recalculés quand leurs composantes le sont)', () => {
