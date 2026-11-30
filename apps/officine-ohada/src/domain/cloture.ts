@@ -1,6 +1,7 @@
 import { ErreurSaisie, estEquilibree } from './ecritures';
 import { dotationExercice } from './immobilisations';
 import type { Montant } from './montant';
+import { ID_OUVERTURE } from './ouverture';
 import type { Compte, Ecriture, Immobilisation, LigneEcriture } from './types';
 
 export type Exercice = { debut: string; fin: string };
@@ -42,14 +43,29 @@ export function exerciceSuivant(e: Exercice): Exercice {
   return { debut, fin: decaler(dans1An.toISOString().slice(0, 10), -1) };
 }
 
+const ouvreSurUnANouveau = (ecritures: Ecriture[], exercice: Exercice) =>
+  ecritures.some((e) => e.journal === 'AN' && e.id.startsWith('an-') && e.date === exercice.debut);
+
 /**
- * Écritures qui composent les soldes de l'exercice jusqu'à sa fin. Si l'exercice s'ouvre sur un à-nouveau
- * `an-…` (clôture précédente), les écritures antérieures à son début y sont déjà reprises et sont écartées ;
- * sinon (premier exercice) tout ce qui précède la fin compte, bilan d'ouverture compris.
+ * Écritures de l'exercice : celles datées du `debut` au `fin`. Pour le premier exercice (pas d'à-nouveau
+ * `an-…` au début), le bilan d'ouverture compte aussi s'il est daté d'avant le début.
  */
 export function ecrituresDeLExercice(ecritures: Ecriture[], exercice: Exercice): Ecriture[] {
-  const report = ecritures.some((e) => e.journal === 'AN' && e.id.startsWith('an-') && e.date === exercice.debut);
-  return ecritures.filter((e) => e.date <= exercice.fin && (!report || e.date >= exercice.debut));
+  const premier = !ouvreSurUnANouveau(ecritures, exercice);
+  return ecritures.filter((e) => (e.date >= exercice.debut && e.date <= exercice.fin)
+    || (premier && e.id === ID_OUVERTURE && e.date < exercice.debut));
+}
+
+/**
+ * Premier exercice (pas d'à-nouveau `an-…` au début) : écritures datées d'avant le début, hors bilan
+ * d'ouverture. Elles ne seraient reprises nulle part : la clôture les refuse. Après une clôture, les écritures
+ * antérieures appartiennent aux exercices clôturés et sont reprises par l'à-nouveau.
+ */
+export function ecrituresAnterieures(ecritures: Ecriture[], exercice: Exercice): Ecriture[] {
+  if (ouvreSurUnANouveau(ecritures, exercice)) return [];
+  return ecritures
+    .filter((e) => e.date < exercice.debut && e.id !== ID_OUVERTURE && !e.id.startsWith('an-'))
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
 }
 
 /** Soldes (débit − crédit) par compte, comptes à solde nul exclus, triés par numéro. */

@@ -2,7 +2,8 @@ import { BaseOfficine, CLE_APPAREIL, TABLES_DONNEES, type LigneParametres, type 
 import { ErreurSaisie, estEquilibree, genererEcriture, memeImputation } from '../domain/ecritures';
 import { categoriesParDefaut } from '../domain/categories';
 import {
-  anneeExercice, ecritureANouveaux, exerciceSuivant, idANouveaux, proposerCloture, type PropositionCloture,
+  anneeExercice, ecritureANouveaux, ecrituresAnterieures, exerciceSuivant, idANouveaux, proposerCloture,
+  type PropositionCloture,
 } from '../domain/cloture';
 import {
   COMPTE_FOURNISSEURS_INVESTISSEMENT, ecritureAcquisition, idEcritureAcquisition, verifierImmobilisation,
@@ -27,6 +28,13 @@ const META_SYNCHRONISEES = new Set([CLE_CLOTURE]);
 const CLES_OFFICINE = [CLE_OFFICINE, 'roleOfficine', CLE_CURSEUR, CLE_REFUS];
 /** Clés propres à cet appareil : jamais reprises d'une sauvegarde, conservées à la restauration. */
 const CLES_APPAREIL = new Set([CLE_APPAREIL, ...CLES_OFFICINE]);
+
+/** Libellés des comptes de résultat créés à la clôture s'ils manquent au plan. */
+const LIBELLES_RESULTAT: Record<string, string> = {
+  '104': "Compte de l'exploitant",
+  '131': 'Résultat net : bénéfice',
+  '139': 'Résultat net : perte',
+};
 
 /** Refus du serveur conservé sur l'appareil jusqu'à « J'ai compris ». `date` : horodatage ISO du refus. */
 export interface RefusEnregistre extends Refus {
@@ -338,13 +346,17 @@ export class Depot {
     if (lireDate(jusquAu) !== jusquAu) {
       throw new ErreurSaisie('Date de clôture invalide : utilisez une date réelle au format AAAA-MM-JJ.');
     }
-    await this.db.transaction('rw', [this.db.meta, this.db.file_sync], async () => {
-      const actuelle = await this.dateCloture();
-      if (actuelle && jusquAu < actuelle) {
-        throw new ErreurSaisie(`Une période clôturée ne peut pas être rouverte (clôture actuelle : ${formaterDate(actuelle)}).`);
-      }
-      await this.ecrireMeta(CLE_CLOTURE, jusquAu);
-    });
+    await this.db.transaction('rw', [this.db.meta, this.db.file_sync], () => this.verrouiller(jusquAu, this.horloge.suivant()));
+  }
+
+  /** Pose la date de clôture (jamais en arrière) avec ce `maj` et la met en file ; dans une transaction. */
+  private async verrouiller(jusquAu: string, maj: string): Promise<void> {
+    const actuelle = await this.dateCloture();
+    if (actuelle && jusquAu < actuelle) {
+      throw new ErreurSaisie(`Une période clôturée ne peut pas être rouverte (clôture actuelle : ${formaterDate(actuelle)}).`);
+    }
+    await this.db.meta.put({ cle: CLE_CLOTURE, valeur: jusquAu, maj });
+    await this.enFile('meta', CLE_CLOTURE, maj);
   }
 
   private async verifierPeriode(...dates: string[]): Promise<void> {
@@ -561,10 +573,12 @@ export class Depot {
   }
 
   /**
-   * Clôture l'exercice ouvert, en une transaction (rien n'est écrit en cas d'erreur), tout étant mis en file :
-   * écritures de clôture au `fin` (variation de stock, dotations), verrou de la période jusqu'au `fin`,
-   * à-nouveaux `an-<année suivante>` (classes 1 à 5 et résultat porté à `compteResultat` : 104 pour une
-   * entreprise individuelle, 13 sinon), puis exercice suivant et exercice ajouté à `exercicesClotures`.
+   * Clôture l'exercice ouvert, en une transaction (rien n'est écrit en cas d'erreur), tout étant mis en file
+   * avec un seul `maj` (un autre appareil reçoit ou écarte la clôture d'un bloc) : écritures de clôture au `fin`
+   * (variation de stock, dotations), verrou de la période jusqu'au `fin`, à-nouveaux `an-<année suivante>`
+   * (classes 1 à 5 et résultat : 104 pour une entreprise individuelle, 131 bénéfice / 139 perte pour une
+   * société, sauf `compteResultat`), puis exercice suivant et exercice ajouté à `exercicesClotures`.
+   * En ligne, refusée tant que des modifications restent à envoyer ou des refus à voir.
    */
   async cloturerExercice(stockFinal: Montant | null, options: { compteResultat?: string } = {}): Promise<{ resultat: Montant }> {
     const { db } = this;
@@ -576,23 +590,31 @@ export class Depot {
       }
       const annee = anneeExercice(exercice);
       if (parametres.exercicesClotures.includes(annee)) throw new ErreurSaisie(`L'exercice ${annee} est déjà clôturé.`);
+      if (await db.meta.get(CLE_OFFICINE)
+        && ((await db.file_sync.count()) > 0 || (await this.refusSync()).length > 0)) {
+        throw new ErreurSaisie("Synchronisez d'abord : des modifications ne sont pas encore envoyées ou ont été refusées.");
+      }
       await this.verifierPeriode(exercice.fin);
 
-      const parDefaut = parametres.forme === 'entreprise_individuelle' ? '104' : '13';
+      const [ecritures, comptes, immobilisations] = await Promise.all([this.ecritures(), this.comptes(), this.immobilisations()]);
+      const anterieures = ecrituresAnterieures(ecritures, exercice);
+      if (anterieures.length > 0) {
+        const liste = anterieures.slice(0, 5).map((e) => `${formaterDate(e.date)} ${e.libelle}`).join(' ; ');
+        throw new ErreurSaisie(`Écritures antérieures au début de l'exercice : ${liste}${anterieures.length > 5 ? ' ; …' : ''}.`);
+      }
+      const proposition = proposerCloture(ecritures, comptes, immobilisations, exercice, stockFinal);
+      const comptesACreer: Compte[] = [...proposition.comptesACreer];
+
+      const benefice = proposition.resultatApres >= 0;
+      const parDefaut = parametres.forme === 'entreprise_individuelle' ? '104' : benefice ? '131' : '139';
       const compteResultat = options.compteResultat ?? parDefaut;
       if (!compteResultat.startsWith('1')) {
         throw new ErreurSaisie(`Le compte de résultat doit être un compte de classe 1 (reçu : ${compteResultat}).`);
       }
-      const [ecritures, comptes, immobilisations] = await Promise.all([this.ecritures(), this.comptes(), this.immobilisations()]);
-      const comptesACreer: Compte[] = [];
       if (!comptes.some((c) => c.numero === compteResultat)) {
         if (compteResultat !== parDefaut) throw new ErreurSaisie(`Compte inconnu : ${compteResultat}.`);
-        comptesACreer.push(compteResultat === '104'
-          ? { numero: '104', libelle: "Compte de l'exploitant", classe: 1 }
-          : { numero: '13', libelle: "Résultat net de l'exercice", classe: 1 });
+        if (proposition.resultatApres !== 0) comptesACreer.push({ numero: compteResultat, libelle: LIBELLES_RESULTAT[compteResultat], classe: 1 });
       }
-      const proposition = proposerCloture(ecritures, comptes, immobilisations, exercice, stockFinal);
-      comptesACreer.push(...proposition.comptesACreer);
 
       const suivant = exerciceSuivant(exercice);
       const idAN = idANouveaux(anneeExercice(suivant));
@@ -600,8 +622,8 @@ export class Depot {
         if (await db.ecritures.get(id)) throw new ErreurSaisie(`L'écriture ${id} existe déjà : la clôture de ${annee} a peut-être été faite sur un autre appareil.`);
       }
 
-      // 1. Comptes manquants et écritures de clôture, datées du `fin` encore ouvert.
       const maj = this.horloge.suivant();
+      // 1. Comptes manquants et écritures de clôture, datées du `fin` encore ouvert.
       for (const c of comptesACreer) {
         await db.comptes.put({ ...c, maj });
         await this.enFile('comptes', c.numero, maj);
@@ -611,18 +633,17 @@ export class Depot {
         await this.enFile('ecritures', e.id, maj);
       }
       // 2. Verrou de la période (meta synchronisée).
-      await this.cloturerPeriode(exercice.fin);
+      await this.verrouiller(exercice.fin, maj);
       // 3. À-nouveaux de l'exercice suivant, calculés après les écritures de clôture.
       const { ecriture: an, resultat } = ecritureANouveaux([...ecritures, ...proposition.ecritures], exercice, compteResultat);
-      const majSuite = this.horloge.suivant();
       if (an) {
-        await db.ecritures.add({ ...an, maj: majSuite });
-        await this.enFile('ecritures', an.id, majSuite);
+        await db.ecritures.add({ ...an, maj });
+        await this.enFile('ecritures', an.id, maj);
       }
       // 4. Exercice suivant.
       const { maj: _maj, ...p } = parametres;
-      await db.parametres.put({ ...p, exercice: suivant, exercicesClotures: [...p.exercicesClotures, annee], id: 'courant', maj: majSuite });
-      await this.enFile('parametres', 'courant', majSuite);
+      await db.parametres.put({ ...p, exercice: suivant, exercicesClotures: [...p.exercicesClotures, annee], id: 'courant', maj });
+      await this.enFile('parametres', 'courant', maj);
       return { resultat };
     });
   }

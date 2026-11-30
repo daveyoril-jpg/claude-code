@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { Depot } from './depot';
 import { ErreurSaisie, estEquilibree } from '../domain/ecritures';
 import type { Immobilisation } from '../domain/types';
+import { ServeurMemoire } from '../sync/serveur-memoire';
+import { synchroniser } from '../sync/synchroniser';
 
 const nouveau = () => 'cloture-' + crypto.randomUUID();
 
@@ -76,8 +78,12 @@ describe('Depot.cloturerExercice', () => {
       'ecritures:cl-2026-stock-si', 'ecritures:cl-2026-stock-sf', 'ecritures:cl-2026-dot-immo-frigo',
       'meta:dateCloture', 'ecritures:an-2027', 'parametres:courant',
     ]);
-    const majs = (await d.fileSync()).map((f) => f.maj);
-    expect([...majs].sort()).toEqual(majs);
+    // Un seul maj pour toute la clôture : un autre appareil la reçoit ou la rejette d'un bloc.
+    const majs = new Set((await d.fileSync()).map((f) => f.maj));
+    expect(majs.size).toBe(1);
+    const [maj] = majs;
+    expect((await d.ecritures()).filter((e) => /^(cl|an)-/.test(e.id)).every((e) => e.maj === maj)).toBe(true);
+    expect((await d.parametres()).maj).toBe(maj);
   });
 
   it('une opération datée du 15/12/2026 est ensuite refusée', async () => {
@@ -118,11 +124,19 @@ describe('Depot.cloturerExercice', () => {
     expect(an.lignes.at(-1)).toEqual({ compte: '104', debit: 1_720_986, credit: 0 });
   });
 
-  it('société : résultat au 13 par défaut ; compte de résultat au choix', async () => {
+  it('société : bénéfice au 131, perte au 139 (comptes créés) ; compte de résultat au choix', async () => {
     const d = await exercice2026({ forme: 'societe' });
     await d.cloturerExercice(2_300_000);
     const an = (await d.ecritures()).find((e) => e.id === 'an-2027')!;
-    expect(an.lignes.at(-1)).toEqual({ compte: '13', debit: 0, credit: 579_014 });
+    expect(an.lignes.at(-1)).toEqual({ compte: '131', debit: 0, credit: 579_014 });
+    expect((await d.comptes()).find((c) => c.numero === '131')).toMatchObject({ classe: 1 });
+
+    const perte = await exercice2026({ forme: 'societe' });
+    await perte.cloturerExercice(0);
+    const anPerte = (await perte.ecritures()).find((e) => e.id === 'an-2027')!;
+    expect(anPerte.lignes.at(-1)).toEqual({ compte: '139', debit: 1_720_986, credit: 0 });
+    expect((await perte.comptes()).find((c) => c.numero === '139')).toMatchObject({ classe: 1 });
+    expect((await perte.fileSync()).map((f) => `${f.table}:${f.cle}`)).toContain('comptes:139');
 
     const e = await exercice2026();
     await e.cloturerExercice(2_300_000, { compteResultat: '12' });
@@ -157,9 +171,10 @@ describe('Depot.cloturerExercice', () => {
   it("transaction unique : une panne après le verrou n'écrit rien", async () => {
     const d = await exercice2026();
     const avant = await d.ecritures();
-    const original = d.cloturerPeriode.bind(d);
-    vi.spyOn(d, 'cloturerPeriode').mockImplementation(async (date) => {
-      await original(date);
+    const cible = d as unknown as { verrouiller: (date: string, maj: string) => Promise<void> };
+    const original = cible.verrouiller.bind(d);
+    vi.spyOn(cible, 'verrouiller').mockImplementation(async (date, maj) => {
+      await original(date, maj);
       throw new Error('panne');
     });
     await expect(d.cloturerExercice(2_300_000)).rejects.toThrow('panne');
@@ -219,4 +234,94 @@ describe('Depot.parametres — exercicesClotures', () => {
     await d.appliquerDistants([{ table: 'parametres', cle: 'courant', maj: '999999999999999-0000-z', donnees: anciens }]);
     expect((await d.parametres()).exercicesClotures).toEqual([]);
   });
+});
+
+describe('Depot.cloturerExercice — préalables', () => {
+  it('premier exercice : refuse les écritures antérieures au début, hors bilan d\'ouverture', async () => {
+    const d = await exercice2026();
+    for (const [date, libelle] of [['2025-12-20', 'Vente oubliée'], ['2025-11-02', 'Achat oublié']]) {
+      await d.ajouterOperation({
+        date, type: 'vente_jour', categorieId: 'vente_medicaments', libelle,
+        montantTTC: 1000, repartition: [{ modeId: 'especes', montant: 1000 }], source: 'saisie',
+      });
+    }
+    await expect(d.cloturerExercice(2_300_000)).rejects.toThrow(
+      "Écritures antérieures au début de l'exercice : 02/11/2025 Achat oublié ; 20/12/2025 Vente oubliée.",
+    );
+    expect(await d.dateCloture()).toBeNull();
+  });
+
+  it('en ligne : refuse tant que la file n\'est pas vide ou que des refus restent à voir', async () => {
+    const d = await exercice2026();
+    await d.ecrireMeta('officineId', 'off-1');
+    await d.ajouterOperation({
+      date: '2026-12-01', type: 'vente_jour', categorieId: 'vente_medicaments', libelle: 'En attente',
+      montantTTC: 1000, repartition: [{ modeId: 'especes', montant: 1000 }], source: 'saisie',
+    });
+    const message = "Synchronisez d'abord : des modifications ne sont pas encore envoyées ou ont été refusées.";
+    await expect(d.cloturerExercice(2_300_000)).rejects.toThrow(message);
+
+    await d.retirerDeFile((await d.fileSync()).map((f) => f.n!));
+    await d.appliquerRefus([{ table: 'operations', cle: 'x', motif: 'periode_cloturee' }], []);
+    await expect(d.cloturerExercice(2_300_000)).rejects.toThrow(message);
+
+    await d.effacerRefus();
+    await expect(d.cloturerExercice(2_300_000)).resolves.toEqual({ resultat: 580_014 });
+  });
+
+  it('en local : une file non vide ne bloque pas la clôture', async () => {
+    const d = await exercice2026();
+    await d.ajouterOperation({
+      date: '2026-12-01', type: 'vente_jour', categorieId: 'vente_medicaments', libelle: 'Locale',
+      montantTTC: 1000, repartition: [{ modeId: 'especes', montant: 1000 }], source: 'saisie',
+    });
+    expect((await d.fileSync()).length).toBeGreaterThan(0);
+    await expect(d.cloturerExercice(2_300_000)).resolves.toEqual({ resultat: 580_014 });
+  });
+});
+
+describe('Clôtures concurrentes de deux appareils', () => {
+  /** Deux appareils de la même officine, synchronisés, qui clôturent 2026 hors ligne avec des stocks différents. */
+  async function deuxClotures(): Promise<{ a: Depot; b: Depot; serveur: ServeurMemoire }> {
+    const serveur = new ServeurMemoire();
+    const a = await exercice2026();
+    await a.ecrireMeta('officineId', 'off1');
+    await a.toutMettreEnFile();
+    await synchroniser(a, serveur, 'off1');
+    const b = await Depot.ouvrir(nouveau());
+    await b.preparerAdhesion();
+    await b.ecrireMeta('officineId', 'off1');
+    await synchroniser(b, serveur, 'off1');
+    expect((await b.parametres()).exercice.debut).toBe('2026-01-01');
+    await a.cloturerExercice(2_300_000);
+    await b.cloturerExercice(1_000_000);
+    return { a, b, serveur };
+  }
+
+  const cloture = async (d: Depot) => (await d.ecritures())
+    .filter((e) => /^(cl|an)-/.test(e.id))
+    .map(({ maj: _m, ...e }) => e)
+    .sort((x, y) => (x.id < y.id ? -1 : 1));
+
+  for (const premier of ['a', 'b'] as const) {
+    it(`convergent vers la clôture reçue la première par le serveur (${premier} d'abord)`, async () => {
+      const { a, b, serveur } = await deuxClotures();
+      const [gagnant, perdant] = premier === 'a' ? [a, b] : [b, a];
+      const stockGagnant = premier === 'a' ? 2_300_000 : 1_000_000;
+      const attendu = await cloture(gagnant);
+      await synchroniser(gagnant, serveur, 'off1');
+      await synchroniser(perdant, serveur, 'off1');
+      await synchroniser(gagnant, serveur, 'off1');
+      expect(await cloture(perdant)).toEqual(attendu);
+      expect(await cloture(gagnant)).toEqual(attendu);
+      const an = attendu.find((e) => e.id === 'an-2027')!;
+      expect(solde(an.lignes, '31')).toBe(stockGagnant);
+      expect(solde(attendu.find((e) => e.id === 'cl-2026-stock-sf')!.lignes, '31')).toBe(stockGagnant);
+      for (const d of [a, b]) {
+        expect(await d.fileSync()).toEqual([]);
+        expect((await d.parametres()).exercicesClotures).toEqual(['2026']);
+        expect(await d.dateCloture()).toBe('2026-12-31');
+      }
+    });
+  }
 });

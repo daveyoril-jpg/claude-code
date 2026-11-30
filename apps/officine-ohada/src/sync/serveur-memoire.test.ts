@@ -162,4 +162,20 @@ describe('ServeurMemoire — refus', () => {
       { table: 'comptes', cle: 'z', maj: MAJ_DEFAUT, donnees: null },
     ]);
   });
+
+  it('écritures cl-… et an-… écrites une seule fois : renvoi identique ignoré, autre version refusée', async () => {
+    const s = new ServeurMemoire();
+    expect(await s.envoyer('off', [ec('an-2027', null, '2027-01-01', M(10)), ec('cl-2026-x', null, '2026-12-31', M(10))])).toEqual([]);
+    expect(await s.envoyer('off', [ec('an-2027', null, '2027-01-01', M(10))])).toEqual([]);
+    expect(await s.envoyer('off', [
+      ec('an-2027', null, '2027-01-01', M(20)),
+      { table: 'ecritures', cle: 'cl-2026-x', maj: M(21), donnees: null },
+      ec('autre', null, '2026-12-31', M(20)),
+    ])).toEqual([
+      { table: 'ecritures', cle: 'an-2027', motif: 'periode_cloturee' },
+      { table: 'ecritures', cle: 'cl-2026-x', motif: 'periode_cloturee' },
+    ]);
+    const stockes = (await s.recevoir('off', null, 100)).changements;
+    expect(stockes.map((c) => [c.cle, c.maj])).toEqual([['an-2027', M(10)], ['cl-2026-x', M(10)], ['autre', M(20)]]);
+  });
 });

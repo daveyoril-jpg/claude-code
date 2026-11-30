@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  anneeExercice, ecritureANouveaux, ecrituresDeLExercice, exerciceSuivant, proposerCloture,
+  anneeExercice, ecritureANouveaux, ecrituresAnterieures, ecrituresDeLExercice, exerciceSuivant, proposerCloture,
 } from './cloture';
 import { ErreurSaisie, estEquilibree } from './ecritures';
 import { planComptableParDefaut } from './plan-comptable';
@@ -137,6 +137,22 @@ describe('ecritureANouveaux', () => {
     expect(resultat).toBe(50_000);
     expect(ecriture).toMatchObject({ id: 'an-2028', date: '2028-01-01' });
     expect(ecriture!.lignes).toEqual([C('104', 900_000), D('571', 950_000), C('104', 50_000)]);
+  });
+
+  it("premier exercice : seules les écritures du début à la fin comptent, plus l'ouverture même datée d'avant", () => {
+    const ouverture = ecr('ouverture', '2025-12-31', [D('571', 500_000), C('104', 500_000)], 'AN');
+    const ancienne = ecr('v25', '2025-11-02', [D('571', 10_000), C('70111', 10_000)], 'VT');
+    const livre = [ouverture, ancienne, ...livre2026.filter((e) => e.id !== 'ouverture')];
+    expect(ecrituresDeLExercice(livre, ex2026).map((e) => e.id)).toEqual(['ouverture', 'vente', 'achat', 'acq-immo-frigo']);
+    expect(ecrituresAnterieures(livre, ex2026).map((e) => e.id)).toEqual(['v25']);
+    const { ecriture } = ecritureANouveaux(livre, ex2026, '104');
+    expect(estEquilibree(ecriture!)).toBe(true);
+    expect(ecriture!.lignes.find((l) => l.compte === '571')).toEqual(D('571', 900_000));
+  });
+
+  it('après une clôture, les écritures des exercices clôturés ne sont pas « antérieures »', () => {
+    const an2027 = ecr('an-2027', '2027-01-01', [D('571', 900_000), C('104', 900_000)], 'AN');
+    expect(ecrituresAnterieures([...livre2026, an2027], exerciceSuivant(ex2026))).toEqual([]);
   });
 
   it('ignore les écritures postérieures à la fin', () => {

@@ -32,7 +32,8 @@ const immobilisationValide = (d: NonNullable<Donnees>) => typeof d.valeurOrigine
 
 /**
  * Serveur en mémoire pour les tests, mêmes règles que la version SQL hors rôles et format de `maj` :
- * période clôturée, clôture qui ne recule pas, opération et écritures refusées ensemble.
+ * période clôturée, clôture qui ne recule pas, opération et écritures refusées ensemble, écritures
+ * de clôture (`cl-…`) et à-nouveaux (`an-…`) écrits une seule fois.
  * `refuser` force le refus de clés données (pour simuler une règle côté serveur).
  */
 export class ServeurMemoire implements ServeurDistant {
@@ -76,7 +77,11 @@ export class ServeurMemoire implements ServeurDistant {
       if (!motif && d && (c.table === 'operations' || c.table === 'ecritures') && !dateValide(d.date)) motif = 'changement_invalide';
       if (!motif && estCloture && (!d || !dateValide(d.valeur))) motif = 'changement_invalide';
       if (!motif && d && c.table === 'immobilisations' && !immobilisationValide(d)) motif = 'changement_invalide';
-      if (!motif && estCloture && stocke && ancien) {
+      // Écritures de clôture et à-nouveaux écrits une seule fois (comme 0003) ; renvoi identique ignoré.
+      if (!motif && stocke && c.table === 'ecritures' && /^(an|cl)-/.test(c.cle)) {
+        if (c.maj === stocke.maj) ecrire = false;
+        else motif = 'periode_cloturee';
+      } else if (!motif && estCloture && stocke && ancien) {
         const [v, vStocke] = [d!.valeur as string, ancien.valeur as string];
         if (v < vStocke) {
           if (c.maj > stocke.maj) motif = 'changement_invalide';
