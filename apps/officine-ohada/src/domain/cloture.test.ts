@@ -89,6 +89,19 @@ describe('proposerCloture', () => {
     expect(p.ecritures[0].lignes).toEqual([D('6031', 1_000_000), C('311', 700_000), C('312', 300_000)]);
   });
 
+  it("inventaire intermédiaire en cours d'exercice : l'annulation solde tout le 31 de l'exercice", () => {
+    // OD du 30/06 : stock constaté à 2 300 000 (31 D / 6031 C 300 000) avant l'inventaire de fin d'exercice.
+    const livre = [...livre2026, ecr('inv-juin', '2026-06-30', [D('31', 300_000), C('6031', 300_000)])];
+    const p = proposerCloture(livre, comptes, [], ex2026, 2_500_000);
+    expect(p.stockInitial).toBe(2_000_000); // ouverture : affichage seulement
+    expect(p.ecritures[0]).toMatchObject({ id: 'cl-2026-stock-si', lignes: [D('6031', 2_300_000), C('31', 2_300_000)] });
+    const apres = [...livre, ...p.ecritures];
+    expect(apres.flatMap((e) => e.lignes).filter((l) => l.compte === '31').reduce((s, l) => s + l.debit - l.credit, 0))
+      .toBe(2_500_000);
+    // Variation totale : 2 000 000 − 2 500 000 = −500 000 ; résultat 400 000 + 500 000.
+    expect(p.resultatApres).toBe(900_000);
+  });
+
   it("stock final sur le premier compte 31x quand le 31 n'existe pas", () => {
     const sans31 = [...comptes.filter((c) => c.numero !== '31'), { numero: '3111', libelle: 'Médicaments', classe: 3 }];
     const p = proposerCloture([], sans31, [], ex2026, 50_000);

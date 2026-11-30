@@ -8,6 +8,7 @@ export type Exercice = { debut: string; fin: string };
 
 export interface PropositionCloture {
   exercice: Exercice;
+  /** Stock d'ouverture (comptes 31x au début, issus des à-nouveaux) : pour l'affichage. */
   stockInitial: Montant;
   stockFinal: Montant;
   /** Variation de stock puis dotations, datées de la fin d'exercice, avec leur identifiant stable `cl-<année>-…`. */
@@ -96,7 +97,8 @@ const ecritureOD = (id: string, date: string, libelle: string, lignes: LigneEcri
 
 /**
  * Écritures d'inventaire de fin d'exercice (fonction pure) : annulation du stock initial (6031 D / 31x C,
- * solde des comptes 31x au début, issu des à-nouveaux), constatation du stock final (31 D / 6031 C), puis une
+ * solde des comptes 31x à la fin sur les écritures de l'exercice, à-nouveaux et inventaires intermédiaires
+ * compris), constatation du stock final (31 D / 6031 C), puis une
  * dotation 681 D / 28x C par bien. Toute écriture de montant nul est omise.
  */
 export function proposerCloture(
@@ -114,12 +116,15 @@ export function proposerCloture(
   const livre = ecrituresDeLExercice(ecritures, exercice);
   const proposees: Ecriture[] = [];
 
-  const initiaux = soldes(livre.filter((e) => e.date <= exercice.debut), estStock);
-  const stockInitial = initiaux.reduce((t, [, m]) => t + m, 0);
-  if (initiaux.length > 0) {
-    const variation = stockInitial === 0 ? [] : [solder(COMPTE_VARIATION_STOCK, -stockInitial)];
+  // Stock d'ouverture (à-nouveaux) : affiché seulement. L'annulation solde tout le stock porté aux 31x à la fin,
+  // inventaires intermédiaires saisis en cours d'exercice compris, avant les écritures de clôture.
+  const stockInitial = soldes(livre.filter((e) => e.date <= exercice.debut), estStock).reduce((t, [, m]) => t + m, 0);
+  const aAnnuler = soldes(livre.filter((e) => !e.id.startsWith(`cl-${annee}-`)), estStock);
+  if (aAnnuler.length > 0) {
+    const total = aAnnuler.reduce((t, [, m]) => t + m, 0);
+    const variation = total === 0 ? [] : [solder(COMPTE_VARIATION_STOCK, -total)];
     proposees.push(ecritureOD(`cl-${annee}-stock-si`, fin, 'Annulation du stock initial',
-      [...variation, ...initiaux.map(([c, m]) => solder(c, m))]));
+      [...variation, ...aAnnuler.map(([c, m]) => solder(c, m))]));
   }
 
   if (stockFinal > 0) {

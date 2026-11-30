@@ -2,6 +2,7 @@ import 'fake-indexeddb/auto';
 import { describe, expect, it, vi } from 'vitest';
 import { Depot } from './depot';
 import { ErreurSaisie, estEquilibree } from '../domain/ecritures';
+import { assemblerEtats } from '../etats/assembler';
 import type { Immobilisation } from '../domain/types';
 import { ServeurMemoire } from '../sync/serveur-memoire';
 import { synchroniser } from '../sync/synchroniser';
@@ -202,6 +203,22 @@ describe('Depot.cloturerExercice', () => {
     expect(solde(an.lignes, '571')).toBe(950_000);
     expect(solde(an.lignes, '2844')).toBe(-(120_986 + 240_000));
     expect((await d.parametres()).exercicesClotures).toEqual(['2026', '2027']);
+  });
+
+  it('inventaire intermédiaire saisi en OD : bilan BB = stock compté, contrôles verts', async () => {
+    const d = await exercice2026();
+    await d.ajouterEcritureManuelle({
+      date: '2026-06-30', libelle: 'Inventaire intermédiaire',
+      lignes: [{ compte: '31', debit: 300_000, credit: 0 }, { compte: '6031', debit: 0, credit: 300_000 }],
+    });
+    const { resultat } = await d.cloturerExercice(2_500_000);
+    expect(resultat).toBe(400_000 + 500_000 - 120_986);
+    const [ecritures, comptes, parametres] = await Promise.all([d.ecritures(), d.comptes(), d.parametres()]);
+    const etats = assemblerEtats(ecritures, comptes, [], parametres, { debut: '2026-01-01', fin: '2026-12-31' }, 'normal');
+    expect(etats.bilan!.actif.find((l) => l.code === 'BB')!.net).toBe(2_500_000);
+    expect(etats.compteResultat!.lignes.find((l) => l.code === 'XI')!.net).toBe(resultat);
+    expect(etats.controles.filter((c) => !c.ok)).toEqual([]);
+    expect(solde((await d.ecritures()).find((e) => e.id === 'an-2027')!.lignes, '31')).toBe(2_500_000);
   });
 
   it("proposition : calcule sans rien écrire", async () => {
