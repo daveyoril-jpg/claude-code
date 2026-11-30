@@ -20,6 +20,7 @@ export function parametresParDefaut(annee: number): Parametres {
       { id: 'banque', libelle: 'Banque', compte: '521' },
     ],
     exercice: { debut: `${annee}-01-01`, fin: `${annee}-12-31` },
+    exercicesClotures: [],
   };
 }
 

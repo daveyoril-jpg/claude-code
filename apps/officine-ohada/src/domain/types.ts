@@ -28,6 +28,8 @@ export interface Parametres {
   tvaMedicaments: { statut: 'exonere' | 'taxable'; aVerifier: boolean; source: string };
   modesPaiement: ModePaiement[];
   exercice: { debut: string; fin: string };
+  /** Années (celle de la date de fin) des exercices clôturés, dans l'ordre des clôtures. */
+  exercicesClotures: string[];
 }
 
 export interface Operation {
