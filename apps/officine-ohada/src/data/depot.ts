@@ -1,14 +1,14 @@
 import { BaseOfficine, CLE_APPAREIL, TABLES_DONNEES, type LigneParametres, type Meta, type Stocke } from './db';
-import { ErreurSaisie, genererEcriture, memeImputation } from '../domain/ecritures';
+import { ErreurSaisie, estEquilibree, genererEcriture, memeImputation } from '../domain/ecritures';
 import { categoriesParDefaut } from '../domain/categories';
 import {
   COMPTE_FOURNISSEURS_INVESTISSEMENT, ecritureAcquisition, idEcritureAcquisition, verifierImmobilisation,
 } from '../domain/immobilisations';
-import { ecritureOuverture, type SoldeOuverture } from '../domain/ouverture';
+import { ecritureOuverture, ID_OUVERTURE, type SoldeOuverture } from '../domain/ouverture';
 import { formaterDate, lireDate, type Montant } from '../domain/montant';
 import { parametresParDefaut } from '../domain/parametres';
 import { planComptableParDefaut } from '../domain/plan-comptable';
-import type { Categorie, Compte, Ecriture, Immobilisation, Operation, Parametres, TypeOperation } from '../domain/types';
+import type { Categorie, Compte, Ecriture, Immobilisation, LigneEcriture, Operation, Parametres, TypeOperation } from '../domain/types';
 import { Horloge, MAJ_DEFAUT, type EntreeFile, type NomTable } from '../sync/horloge';
 import type { Changement, Refus } from '../sync/serveur';
 
@@ -420,6 +420,57 @@ export class Depot {
     return liste
       .filter((o) => (!du || o.date >= du) && (!au || o.date <= au) && (!type || o.type === type))
       .sort((a, b) => a.date.localeCompare(b.date));
+  }
+
+  /**
+   * Écriture d'opérations diverses saisie à la main (journal OD, sans opération). Refusée si elle est
+   * déséquilibrée, a moins de 2 lignes, cite un compte inconnu, un montant non entier ou négatif, une ligne
+   * à la fois au débit et au crédit, ou tombe dans une période clôturée.
+   */
+  async ajouterEcritureManuelle(e: { date: string; libelle: string; lignes: LigneEcriture[]; journal?: 'OD' }): Promise<Ecriture> {
+    const libelle = e.libelle.trim();
+    if (!libelle) throw new ErreurSaisie("Indiquez le libellé de l'écriture.");
+    if (lireDate(e.date) !== e.date) throw new ErreurSaisie('Date invalide : utilisez une date réelle au format AAAA-MM-JJ.');
+    if (e.lignes.length < 2) throw new ErreurSaisie("Une écriture comporte au moins deux lignes.");
+    for (const l of e.lignes) {
+      if (!Number.isSafeInteger(l.debit) || !Number.isSafeInteger(l.credit) || l.debit < 0 || l.credit < 0) {
+        throw new ErreurSaisie('Les montants doivent être des entiers positifs ou nuls.');
+      }
+      if (l.debit > 0 && l.credit > 0) throw new ErreurSaisie('Une ligne ne peut pas être à la fois au débit et au crédit.');
+      if (l.debit === 0 && l.credit === 0) throw new ErreurSaisie('Chaque ligne doit comporter un montant au débit ou au crédit.');
+    }
+    const ecriture: Ecriture = {
+      id: crypto.randomUUID(), operationId: null, journal: 'OD', date: e.date, libelle,
+      lignes: e.lignes.map((l) => ({ compte: l.compte, debit: l.debit, credit: l.credit })),
+    };
+    if (!estEquilibree(ecriture)) throw new ErreurSaisie('Écriture déséquilibrée : débit et crédit diffèrent.');
+    const { db } = this;
+    await db.transaction('rw', [db.ecritures, db.comptes, db.meta, db.file_sync], async () => {
+      for (const l of ecriture.lignes) {
+        if (!(await db.comptes.get(l.compte))) throw new ErreurSaisie(`Compte inconnu : ${l.compte}.`);
+      }
+      await this.verifierPeriode(ecriture.date);
+      const maj = this.horloge.suivant();
+      await db.ecritures.add({ ...ecriture, maj });
+      await this.enFile('ecritures', ecriture.id, maj);
+    });
+    return ecriture;
+  }
+
+  /** Supprime une écriture manuelle ; refusée pour une écriture liée à une opération, d'ouverture, d'acquisition ou clôturée. */
+  async supprimerEcritureManuelle(id: string): Promise<void> {
+    const { db } = this;
+    await db.transaction('rw', [db.ecritures, db.meta, db.file_sync], async () => {
+      const e = await db.ecritures.get(id);
+      if (!e) throw new ErreurSaisie('Écriture introuvable.');
+      if (e.operationId !== null || e.journal !== 'OD' || id.startsWith('acq-') || id.startsWith(ID_OUVERTURE)) {
+        throw new ErreurSaisie("Cette écriture est générée automatiquement : elle ne peut pas être supprimée ici.");
+      }
+      await this.verifierPeriode(e.date);
+      const maj = this.horloge.suivant();
+      await db.ecritures.delete(id);
+      await this.enFile('ecritures', id, maj);
+    });
   }
 
   ecritures(): Promise<Stocke<Ecriture>[]> { return this.db.ecritures.toArray(); }

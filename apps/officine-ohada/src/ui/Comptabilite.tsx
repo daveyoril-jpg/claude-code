@@ -5,18 +5,22 @@ import { formaterDate, formaterMontant } from '../domain/montant';
 import { exporterComptabilite } from '../export/excel';
 import { telecharger } from './telecharger';
 import type { Compte, Ecriture } from '../domain/types';
+import { EcritureManuelle } from './EcritureManuelle';
+import { useSync } from './SyncContext';
 
-type Onglet = 'journal' | 'grand_livre' | 'balance';
+type Onglet = 'journal' | 'grand_livre' | 'balance' | 'manuelle';
 const ONGLETS: { id: Onglet; libelle: string }[] = [
   { id: 'journal', libelle: 'Journal' },
   { id: 'grand_livre', libelle: 'Grand livre' },
   { id: 'balance', libelle: 'Balance' },
+  { id: 'manuelle', libelle: 'Écriture manuelle' },
 ];
 const CODES_JOURNAL: Ecriture['journal'][] = ['AC', 'VT', 'CA', 'BQ', 'OD', 'AN'];
 
 export function Comptabilite() {
   const depot = useDepot();
   const { version } = useVersion();
+  const { role } = useSync();
   const [donnees, setDonnees] = useState<{ ecritures: Ecriture[]; comptes: Compte[] } | null>(null);
   const [onglet, setOnglet] = useState<Onglet>('journal');
   const [du, setDu] = useState('');
@@ -70,7 +74,7 @@ export function Comptabilite() {
       </div>
 
       <div role="tablist" className="onglets" aria-label="États comptables">
-        {ONGLETS.map((o) => (
+        {ONGLETS.filter((o) => o.id !== 'manuelle' || role !== 'saisie').map((o) => (
           <button
             key={o.id} type="button" role="tab" id={`onglet-${o.id}`}
             aria-selected={onglet === o.id} aria-controls="panneau-compta"
@@ -130,6 +134,8 @@ export function Comptabilite() {
             </div>
           </>
         )}
+
+        {onglet === 'manuelle' && role !== 'saisie' && <EcritureManuelle comptes={comptes} ecritures={ecritures} />}
 
         {onglet === 'balance' && (
           <div className="tableau-defilant">
