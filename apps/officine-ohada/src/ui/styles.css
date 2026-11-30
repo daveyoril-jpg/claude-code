@@ -152,3 +152,18 @@ fieldset.champ { gap: 0.5rem; }
 @media (min-width: 600px) { .ligne-ouverture { grid-template-columns: 2fr 1fr 1fr auto; } .ligne-ouverture .champ:first-child { grid-column: auto; } }
 .choix-simple { display: inline-flex; align-items: center; gap: 0.5rem; min-height: 44px; }
 .choix-simple input { width: 24px; height: 24px; }
+
+/* Immobilisations, clôture et états financiers */
+.immobilisations, .cloture-exercice, .etats { display: flex; flex-direction: column; gap: 1rem; }
+.etats .onglets { flex-wrap: wrap; }
+.etat h3 { font-size: 1rem; margin: 1rem 0 0; }
+.etat:first-child h3 { margin-top: 0; }
+.etat h4 { font-size: 0.9rem; margin: 0.75rem 0 0; color: var(--texte-doux); }
+.tableau-defilant tr.total td { font-weight: 700; }
+.verifications li.ok, .controles li.ok { color: var(--vert-fonce); font-weight: 600; }
+.verifications li.echec, .controles li.echec { color: #b3261e; font-weight: 600; }
+.multi-lignes { white-space: pre-line; }
+.saisie-n1 summary { font-weight: 600; cursor: pointer; min-height: 44px; display: flex; align-items: center; }
+.ligne-n1 { display: grid; grid-template-columns: 1fr 8rem; gap: 0.5rem; align-items: center; }
+.ligne-n1 span { font-size: 0.9rem; overflow-wrap: anywhere; }
+.ligne-n1 input { min-width: 0; min-height: 44px; font: inherit; padding: 0.25rem 0.5rem; border: 1px solid var(--bordure); border-radius: 8px; text-align: right; }

@@ -7,6 +7,9 @@ import { Comptabilite } from './Comptabilite';
 import { Ouverture } from './Ouverture';
 import { Parametres } from './Parametres';
 import { Compte } from './Compte';
+import { Immobilisations } from './Immobilisations';
+import { Cloture } from './Cloture';
+import { Etats } from './Etats';
 import { EtatSync } from './EtatSync';
 import { accessible, Navigation, ROUTES, useRoute } from './navigation';
 import { useSync } from './SyncContext';
@@ -31,6 +34,9 @@ export function App() {
     : chemin === '/ouverture' ? <Ouverture />
     : chemin === '/parametres' ? <Parametres />
     : chemin === '/compte' ? <Compte />
+    : chemin === '/immobilisations' ? <Immobilisations />
+    : chemin === '/cloture' ? <Cloture />
+    : chemin === '/etats' ? <Etats />
     : <EnConstruction titre={route.titre} />;
   return (
     <div className="coque">

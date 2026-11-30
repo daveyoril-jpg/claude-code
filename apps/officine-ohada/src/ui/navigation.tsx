@@ -13,13 +13,16 @@ export const ROUTES: Route[] = [
   { chemin: '/ouverture', titre: 'Ouverture' },
   { chemin: '/parametres', titre: 'Paramètres' },
   { chemin: '/compte', titre: 'Compte' },
+  { chemin: '/immobilisations', titre: 'Immobilisations' },
+  { chemin: '/cloture', titre: 'Clôture' },
+  { chemin: '/etats', titre: 'États financiers' },
 ];
 
-/** Entrées de la barre de navigation (Ouverture, Paramètres et Compte sont accessibles depuis l'accueil). */
+/** Entrées de la barre de navigation (les autres écrans sont accessibles depuis l'accueil). */
 export const ENTREES_PRINCIPALES = ROUTES.slice(0, 5);
 
 /** Écrans réservés au propriétaire et au comptable. */
-const RESERVES = new Set(['/comptabilite', '/ouverture', '/parametres']);
+const RESERVES = new Set(['/comptabilite', '/ouverture', '/parametres', '/immobilisations', '/cloture', '/etats']);
 
 /** Un rôle null (pas d'officine en ligne) a accès à tout, comme au plan 1. */
 export function accessible(chemin: string, role: Role | null): boolean {

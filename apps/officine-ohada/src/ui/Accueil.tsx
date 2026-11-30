@@ -92,6 +92,9 @@ export function Accueil() {
       <p className="liens">
         {role !== 'saisie' && (
           <>
+            <a className="bouton" href="#/etats">États financiers</a>
+            <a className="bouton" href="#/immobilisations">Immobilisations</a>
+            <a className="bouton" href="#/cloture">Clôture</a>
             <a className="bouton" href="#/ouverture">Soldes d'ouverture</a>
             <a className="bouton" href="#/parametres">Paramètres</a>
           </>
