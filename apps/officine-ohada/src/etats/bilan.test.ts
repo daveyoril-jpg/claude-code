@@ -94,10 +94,51 @@ describe('bilan', () => {
     expect(ligne(b.actif, 'BB').netN1).toBe(2_300_000);
   });
 
-  it('société : CJ = solde du compte 13 + résultat de l’exercice', () => {
+  it("société : CJ = résultat de l'exercice seul ; le 131 non affecté est présenté en CH", () => {
     const livre = [...clotures('131'), ecr('dep27', '2027-03-01', [D('6222', 30_000), C('571', 30_000)])];
     const b = bilan(livre, comptes, ex2027);
-    expect(ligne(b.passif, 'CJ')).toMatchObject({ net: 579_014 - 30_000, netN1: 579_014 });
+    expect(ligne(b.passif, 'CJ')).toMatchObject({ net: -30_000, netN1: 579_014 });
+    expect(ligne(b.passif, 'CH')).toMatchObject({ net: 579_014, netN1: 0 });
+    expect(ligne(b.passif, 'CP').net).toBe(2_500_000 + 579_014 - 30_000);
+    expect(controle(b, EQUILIBRE).ok).toBe(true);
+  });
+
+  it('perte antérieure non affectée (139 débiteur) : portée en CH en négatif', () => {
+    const livre = [ecr('an-2027', '2027-01-01', [D('571', 400_000), D('139', 100_000), C('101', 500_000)], 'AN')];
+    const b = bilan(livre, comptes, ex2027);
+    expect(ligne(b.passif, 'CH').net).toBe(-100_000);
+    expect(ligne(b.passif, 'CJ').net).toBe(0);
+    expect(ligne(b.passif, 'DZ').net).toBe(400_000);
+    expect(controle(b, EQUILIBRE).ok).toBe(true);
+  });
+
+  it("bilan d'ouverture 2027 (an-2027 seul) : mêmes totaux BZ et DZ que le bilan de clôture 2026", () => {
+    for (const compteResultat of ['104', '131']) {
+      const livre = clotures(compteResultat);
+      const cloture2026 = bilan(livre, comptes, ex2026);
+      const ouverture2027 = bilan(livre, comptes, ex2027);
+      const bz = ligne(cloture2026.actif, 'BZ').net;
+      expect(bz).toBe(4_279_014);
+      expect(ligne(ouverture2027.actif, 'BZ').net).toBe(bz);
+      expect(ligne(ouverture2027.passif, 'DZ').net).toBe(ligne(cloture2026.passif, 'DZ').net);
+      expect(ligne(ouverture2027.passif, 'CJ').net).toBe(0);
+      expect(controle(ouverture2027, EQUILIBRE).ok).toBe(true);
+    }
+  });
+
+  it('dépréciations des stocks (39) et des clients (491) : colonne amort. de BB et BI', () => {
+    const livre = [
+      ...livre2026,
+      ecr('vc', '2026-05-01', [D('4111', 300_000), C('70111', 300_000)], 'VT'),
+      ecr('dep-stock', '2026-12-31', [D('6593', 50_000), C('391', 50_000)]),
+      ecr('dep-client', '2026-12-31', [D('6594', 20_000), C('4911', 20_000)]),
+    ];
+    const b = bilan(livre, comptes, ex2026);
+    expect(ligne(b.actif, 'BB')).toMatchObject({ brut: 2_000_000, amort: 50_000, net: 1_950_000 });
+    expect(ligne(b.actif, 'BI')).toMatchObject({ brut: 300_000, amort: 20_000, net: 280_000 });
+    expect(ligne(b.actif, 'BG')).toMatchObject({ brut: 300_000, amort: 20_000, net: 280_000, total: true });
+    expect(ligne(b.passif, 'CJ').net).toBe(400_000 + 300_000 - 70_000);
+    expect(b.nonClasses).toEqual([]);
     expect(controle(b, EQUILIBRE).ok).toBe(true);
   });
 

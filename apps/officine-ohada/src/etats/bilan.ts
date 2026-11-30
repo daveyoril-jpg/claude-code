@@ -31,18 +31,24 @@ export interface Bilan {
 
 interface Colonne { rubriques: Map<string, MontantsRubrique>; nonClasses: LigneBalance[] }
 
+/** Compte de report à nouveau (CH) où sont présentés les soldes des comptes 13x. */
+const COMPTE_EN_INSTANCE = '12';
+
 const estGestion = (compte: string) => /^[6-8]/.test(compte);
 
 /**
- * Bilan d'un jeu d'écritures (déjà limité à un exercice). Les comptes de gestion (classes 6 à 8) ne vont
- * pas au bilan : leur solde (produits − charges) s'ajoute au compte 13 dans CJ, via une ligne de balance
- * synthétique « 13 » qui laisse le classement calculer CP, DF et DZ.
+ * Bilan d'un jeu d'écritures (déjà limité à un exercice). CJ = résultat de l'exercice seul : les comptes de
+ * gestion (classes 6 à 8) sont remplacés par une ligne de balance synthétique « 13 » portant leur solde
+ * (produits − charges), ce qui laisse le classement calculer CP, DF et DZ. Un solde des comptes 13x (résultat
+ * antérieur en instance d'affectation, repris par l'à-nouveau) est présenté en CH avec son signe, pour que
+ * CJ égale le résultat net du compte de résultat (XI).
  */
 function colonne(ecritures: Ecriture[], comptes: Compte[]): Colonne {
   const lignes = balance(ecritures, comptes).lignes;
   const resultat = lignes.filter((l) => estGestion(l.compte))
     .reduce((t, l) => t + l.soldeCrediteur - l.soldeDebiteur, 0);
-  const auBilan = lignes.filter((l) => !estGestion(l.compte));
+  const auBilan = lignes.filter((l) => !estGestion(l.compte))
+    .map((l) => (l.compte.startsWith('13') ? { ...l, compte: COMPTE_EN_INSTANCE } : l));
   if (resultat !== 0) {
     const credit = Math.max(resultat, 0);
     const debit = Math.max(-resultat, 0);
@@ -91,7 +97,7 @@ function lignesEtat(etat: Etat, n: Colonne, n1: Colonne | null): LigneEtat[] {
 /**
  * Bilan SYSCOHADA (actif, passif, colonnes N et N-1) de l'exercice, calculé uniquement sur les écritures
  * de l'exercice (à-nouveau d'ouverture compris, R12). Avant clôture comme après, le résultat de l'exercice
- * (classes 6 à 8, écritures d'inventaire du 31/12 comprises) figure en CJ avec le solde du compte 13.
+ * (classes 6 à 8, écritures d'inventaire du 31/12 comprises) figure seul en CJ ; les comptes 13x vont en CH.
  */
 export function bilan(ecritures: Ecriture[], comptes: Compte[], exercice: Exercice): Bilan {
   const livre = ecrituresDeLExercice(ecritures, exercice);
