@@ -1,5 +1,5 @@
 import type { Exercice } from '../domain/cloture';
-import { ErreurSaisie } from '../domain/ecritures';
+import type { ChiffresN1 } from '../domain/n1-validation';
 import type { Montant } from '../domain/montant';
 import { RUBRIQUES, type Etat, type Rubrique } from './referentiel';
 
@@ -18,31 +18,7 @@ export function exercicePrecedent(e: Exercice): Exercice {
   return { debut: debut.toISOString().slice(0, 10), fin: new Date(debutN - JOUR_MS).toISOString().slice(0, 10) };
 }
 
-/** Chiffres N-1 saisis, par code de rubrique. */
-export type ChiffresN1 = Record<string, Montant>;
-
-/** Codes de rubrique admis pour une saisie N-1 (ceux du référentiel). */
-const CODES_N1 = new Set(RUBRIQUES.map((r) => r.code));
-
-/** Vérifie des chiffres N-1 saisis : codes du référentiel, montants entiers (positifs ou négatifs). */
-export function verifierChiffresN1(valeurs: unknown): asserts valeurs is ChiffresN1 {
-  if (typeof valeurs !== 'object' || valeurs === null || Array.isArray(valeurs)) {
-    throw new ErreurSaisie('Chiffres N-1 invalides.');
-  }
-  for (const [code, montant] of Object.entries(valeurs)) {
-    if (!CODES_N1.has(code)) throw new ErreurSaisie(`Rubrique inconnue : ${code}.`);
-    if (typeof montant !== 'number' || !Number.isSafeInteger(montant)) {
-      throw new ErreurSaisie(`Le montant de la rubrique ${code} doit être un nombre entier.`);
-    }
-  }
-}
-
-/** Garde les seules entrées valides d'une valeur stockée (reçue d'un autre appareil) ; null si ce n'est pas un objet. */
-export function chiffresN1Valides(valeur: unknown): ChiffresN1 | null {
-  if (typeof valeur !== 'object' || valeur === null || Array.isArray(valeur)) return null;
-  return Object.fromEntries(Object.entries(valeur)
-    .filter(([code, m]) => CODES_N1.has(code) && typeof m === 'number' && Number.isSafeInteger(m)));
-}
+export { chiffresN1Valides, verifierChiffresN1, type ChiffresN1 } from '../domain/n1-validation';
 
 /**
  * Colonne N-1 d'un état à partir des chiffres saisis : un code saisi est repris tel quel ; un total non

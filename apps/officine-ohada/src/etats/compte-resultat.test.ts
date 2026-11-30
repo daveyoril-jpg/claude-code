@@ -135,9 +135,39 @@ describe('compte de résultat', () => {
     expect(ligne(avec.lignes, 'TA').netN1).toBe(900_000);
   });
 
-  it("les à-nouveaux (journal AN) ne comptent pas, même s'ils citent un compte de gestion", () => {
+  it("les à-nouveaux (journal AN) ne comptent pas, même s'ils citent un compte de gestion (contrôle CJ = XI en échec)", () => {
     const livre = [...livre2026, ecr('an-bizarre', '2026-01-01', [D('571', 5_000), C('70111', 5_000)], 'AN')];
-    expect(ligne(compteResultat(livre, comptes, ex2026).lignes, 'TA').net).toBe(1_000_000);
+    const cr = compteResultat(livre, comptes, ex2026);
+    expect(ligne(cr.lignes, 'TA').net).toBe(1_000_000);
+    expect(controleResultat(bilan(livre, comptes, ex2026), cr)).toEqual({ libelle: CONTROLE_RESULTAT, ok: false, ecart: 5_000 });
+  });
+
+  it('RRR obtenus (6019 créditeur) et accordés (7019 débiteur) réduisent RA et TA', () => {
+    const livre = [
+      ...livre2026,
+      ecr('rrr-obtenu', '2026-04-15', [D('571', 20_000), C('6019', 20_000)]),
+      ecr('rrr-accorde', '2026-03-20', [D('7019', 30_000), C('571', 30_000)]),
+    ];
+    const cr = compteResultat(livre, comptes, ex2026);
+    expect(ligne(cr.lignes, 'TA').net).toBe(970_000);
+    expect(ligne(cr.lignes, 'RA').net).toBe(580_000);
+    expect(ligne(cr.lignes, 'XA').net).toBe(970_000 - 580_000);
+    expect(ligne(cr.lignes, 'XB').net).toBe(970_000);
+    expect(cr.nonClasses).toEqual([]);
+    expect(controleResultat(bilan(livre, comptes, ex2026), cr).ok).toBe(true);
+  });
+
+  it("écriture isolée de bilan datée de l'exercice précédent non clôturé : N-1 saisi conservé", () => {
+    const livre = [...livre2026, ecr('virement-2025', '2025-12-20', [D('521', 10_000), C('571', 10_000)])];
+    const { lignes } = compteResultat(livre, comptes, ex2026, { TA: 40_000_000 });
+    expect(ligne(lignes, 'TA').netN1).toBe(40_000_000);
+    expect(ligne(lignes, 'RA').netN1).toBeNull();
+  });
+
+  it('exercice précédent clôturé (exercicesClotures) : N-1 calculé même sans compte de gestion', () => {
+    const livre = [...livre2026, ecr('virement-2025', '2025-12-20', [D('521', 10_000), C('571', 10_000)])];
+    const { lignes } = compteResultat(livre, comptes, ex2026, { TA: 40_000_000 }, ['2025']);
+    expect(lignes.every((l) => l.netN1 === 0)).toBe(true);
   });
 
   it('compte de gestion non classé : contrôle en échec, CJ ≠ XI', () => {

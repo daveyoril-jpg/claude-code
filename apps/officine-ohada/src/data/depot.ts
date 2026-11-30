@@ -13,7 +13,7 @@ import { formaterDate, lireDate, type Montant } from '../domain/montant';
 import { parametresParDefaut } from '../domain/parametres';
 import { planComptableParDefaut } from '../domain/plan-comptable';
 import type { Categorie, Compte, Ecriture, Immobilisation, LigneEcriture, Operation, Parametres, TypeOperation } from '../domain/types';
-import { chiffresN1Valides, verifierChiffresN1, type ChiffresN1 } from '../etats/n1';
+import { chiffresN1Valides, verifierChiffresN1, type ChiffresN1 } from '../domain/n1-validation';
 import { Horloge, MAJ_DEFAUT, type EntreeFile, type NomTable } from '../sync/horloge';
 import type { Changement, Refus } from '../sync/serveur';
 

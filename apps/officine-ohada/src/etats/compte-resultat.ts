@@ -1,5 +1,5 @@
 import { balance } from '../domain/balance';
-import { ecrituresDeLExercice, type Exercice } from '../domain/cloture';
+import { anneeExercice, ecrituresDeLExercice, type Exercice } from '../domain/cloture';
 import type { Montant } from '../domain/montant';
 import { ID_OUVERTURE } from '../domain/ouverture';
 import type { Compte, Ecriture } from '../domain/types';
@@ -37,13 +37,20 @@ const RESULTAT = RUBRIQUES.filter((r) => r.etat === 'resultat');
  * Compte de résultat SYSCOHADA (colonnes N et N-1) : mouvements de l'exercice hors à-nouveaux (R12),
  * soldes intermédiaires XA…XI calculés par les formules du référentiel.
  *
- * N-1 : calculé sur les écritures de l'exercice précédent s'il en a (hors à-nouveaux) ; sinon chiffres
- * saisis `n1` (totaux non saisis recalculés quand toutes leurs composantes le sont) ; sinon null.
+ * N-1 : calculé sur les écritures de l'exercice précédent (hors à-nouveaux) quand cet exercice est clôturé
+ * (année dans `exercicesClotures`) ou que ses écritures mouvementent des comptes de gestion (classes 6 à 8) ;
+ * sinon chiffres saisis `n1` (totaux non saisis recalculés quand toutes leurs composantes le sont) ; sinon
+ * null. Une écriture isolée de bilan datée de l'exercice précédent ne masque donc pas les chiffres saisis.
  */
-export function compteResultat(ecritures: Ecriture[], comptes: Compte[], exercice: Exercice, n1?: ChiffresN1): CompteResultat {
+export function compteResultat(
+  ecritures: Ecriture[], comptes: Compte[], exercice: Exercice, n1?: ChiffresN1, exercicesClotures: string[] = [],
+): CompteResultat {
   const n = colonne(mouvements(ecritures, exercice), comptes);
-  const precedentes = mouvements(ecritures, exercicePrecedent(exercice));
-  const calcule = precedentes.length > 0 ? colonne(precedentes, comptes) : null;
+  const precedent = exercicePrecedent(exercice);
+  const precedentes = mouvements(ecritures, precedent);
+  const aCalculer = exercicesClotures.includes(anneeExercice(precedent))
+    || precedentes.some((e) => e.lignes.some((l) => estGestion(l.compte)));
+  const calcule = aCalculer ? colonne(precedentes, comptes) : null;
   const saisi = !calcule && n1 ? colonneN1Saisie('resultat', n1) : null;
   const netN1 = (code: string): Montant | null =>
     calcule ? calcule.rubriques.get(code)!.net : saisi ? saisi.get(code) ?? null : null;
