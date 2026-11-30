@@ -1,9 +1,9 @@
 import { balance, type LigneBalance } from '../domain/balance';
-import { ecrituresDeLExercice, type Exercice } from '../domain/cloture';
+import { anneeExercice, ecrituresDeLExercice, type Exercice } from '../domain/cloture';
 import type { Montant } from '../domain/montant';
 import type { Compte, Ecriture } from '../domain/types';
 import { classer, type MontantsRubrique } from './classement';
-import { exercicePrecedent } from './n1';
+import { exercicePrecedent, type ExercicesDates } from './n1';
 import { RUBRIQUES, type Etat } from './referentiel';
 
 export interface LigneEtat {
@@ -60,15 +60,25 @@ function colonne(ecritures: Ecriture[], comptes: Compte[]): Colonne {
 }
 
 /**
- * Colonne N-1 : bilan de l'exercice précédent calculé sur ses propres écritures quand elles existent
- * (le résultat N-1 reste ainsi distinct en CJ même s'il a été viré au 104 dans l'à-nouveau) ; sinon bilan
- * des à-nouveaux de l'exercice (bilan d'ouverture) ; sinon null.
+ * Colonne N-1 : bilan de l'exercice précédent calculé sur ses propres écritures quand il a été clôturé (année
+ * dans `exercicesClotures` ou `exercicesDates`, ou à-nouveau `an-…` à l'ouverture de l'un des deux exercices) ;
+ * le résultat N-1 reste ainsi distinct en CJ même s'il a été viré au 104 dans l'à-nouveau. Sinon bilan des
+ * à-nouveaux de l'exercice (bilan d'ouverture) : des écritures isolées de l'année précédente ne le remplacent
+ * pas au premier exercice. Sinon, à défaut de bilan d'ouverture, écritures de l'exercice précédent ; sinon null.
  */
-function colonneN1(ecritures: Ecriture[], comptes: Compte[], exercice: Exercice, livre: Ecriture[]): Colonne | null {
-  const precedentes = ecrituresDeLExercice(ecritures, exercicePrecedent(exercice));
-  if (precedentes.length > 0) return colonne(precedentes, comptes);
+function colonneN1(
+  ecritures: Ecriture[], comptes: Compte[], exercice: Exercice, livre: Ecriture[],
+  exercicesClotures: string[], exercicesDates: ExercicesDates,
+): Colonne | null {
+  const precedent = exercicePrecedent(exercice, exercicesDates);
+  const precedentes = ecrituresDeLExercice(ecritures, precedent);
+  const annee = anneeExercice(precedent);
+  const cloture = exercicesClotures.includes(annee) || Object.hasOwn(exercicesDates, annee)
+    || [...livre, ...precedentes].some((e) => e.journal === 'AN' && e.id.startsWith('an-'));
+  if (cloture && precedentes.length > 0) return colonne(precedentes, comptes);
   const aNouveaux = livre.filter((e) => e.journal === 'AN' && e.date <= exercice.debut);
-  return aNouveaux.length > 0 ? colonne(aNouveaux, comptes) : null;
+  if (aNouveaux.length > 0) return colonne(aNouveaux, comptes);
+  return precedentes.length > 0 ? colonne(precedentes, comptes) : null;
 }
 
 /** Rubriques du bilan (montants nets, colonne N) d'un jeu d'écritures déjà limité : voir `colonne`. */
@@ -94,10 +104,13 @@ function lignesEtat(etat: Etat, n: Colonne, n1: Colonne | null): LigneEtat[] {
  * de l'exercice (à-nouveau d'ouverture compris, R12). Avant clôture comme après, le résultat de l'exercice
  * (classes 6 à 8, écritures d'inventaire du 31/12 comprises) figure seul en CJ ; les comptes 13x vont en CH.
  */
-export function bilan(ecritures: Ecriture[], comptes: Compte[], exercice: Exercice): Bilan {
+export function bilan(
+  ecritures: Ecriture[], comptes: Compte[], exercice: Exercice,
+  exercicesClotures: string[] = [], exercicesDates: ExercicesDates = {},
+): Bilan {
   const livre = ecrituresDeLExercice(ecritures, exercice);
   const n = colonne(livre, comptes);
-  const n1 = colonneN1(ecritures, comptes, exercice, livre);
+  const n1 = colonneN1(ecritures, comptes, exercice, livre, exercicesClotures, exercicesDates);
   const totalActif = n.rubriques.get('BZ')!.net;
   const totalPassif = n.rubriques.get('DZ')!.net;
   const ecartNonClasses = n.nonClasses.reduce((t, l) => t + l.soldeDebiteur + l.soldeCrediteur, 0);

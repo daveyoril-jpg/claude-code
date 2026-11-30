@@ -231,11 +231,13 @@ describe('tableau des flux de trésorerie', () => {
     ]);
   });
 
-  it('écriture isolée datée d’avant le premier exercice : contrôle d’ouverture en échec', () => {
+  it('écriture isolée datée d’avant le premier exercice : N-1 du bilan = ouverture, contrôle d’ouverture juste', () => {
     const livre = [...livre2026, ecr('virement-2025', '2025-12-20', [D('521', 10_000), C('571', 10_000)])];
     const { controles } = tft(livre, comptes, [frigo], ex2026);
-    // Colonne N-1 du bilan = cette seule écriture : trésorerie 10 000 − 10 000 = 0, contre 500 000 à l'ouverture.
-    expect(controles[1]).toEqual({ libelle: OUVERTURE, ok: false, ecart: 500_000 });
+    expect(controles[1]).toEqual({ libelle: OUVERTURE, ok: true, ecart: 0 });
+    // 2025 déclaré clôturé : la colonne N-1 du bilan est cette seule écriture (trésorerie 0, contre 500 000).
+    expect(tft(livre, comptes, [frigo], ex2026, undefined, ['2025']).controles[1])
+      .toEqual({ libelle: OUVERTURE, ok: false, ecart: 500_000 });
   });
 
   it('premier exercice : N-1 null, ou saisi (totaux recalculés quand leurs composantes le sont)', () => {

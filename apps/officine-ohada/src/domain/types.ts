@@ -40,6 +40,8 @@ export interface Parametres {
   exercice: { debut: string; fin: string };
   /** Années (celle de la date de fin) des exercices clôturés, dans l'ordre des clôtures. */
   exercicesClotures: string[];
+  /** Dates réelles de chaque exercice clôturé, par année (celle de la date de fin), enregistrées à la clôture. */
+  exercicesDates: Record<string, { debut: string; fin: string }>;
   identite: Identite;
 }
 

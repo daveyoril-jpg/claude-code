@@ -38,9 +38,10 @@ export function assemblerEtats(
     const smt = etatRecettesDepenses(ecritures, comptes, exercice);
     return { ...base, smt, controles: smt.controles };
   }
-  const b = bilan(ecritures, comptes, exercice);
-  const cr = compteResultat(ecritures, comptes, exercice, n1, parametres.exercicesClotures);
-  const flux = tft(ecritures, comptes, immobilisations, exercice, n1, parametres.exercicesClotures);
+  const { exercicesClotures, exercicesDates } = parametres;
+  const b = bilan(ecritures, comptes, exercice, exercicesClotures, exercicesDates);
+  const cr = compteResultat(ecritures, comptes, exercice, n1, exercicesClotures, exercicesDates);
+  const flux = tft(ecritures, comptes, immobilisations, exercice, n1, exercicesClotures, exercicesDates);
   const n = notes(ecritures, comptes, immobilisations, exercice);
   return {
     ...base,

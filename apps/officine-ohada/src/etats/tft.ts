@@ -3,7 +3,7 @@ import type { Montant } from '../domain/montant';
 import type { Compte, Ecriture, Immobilisation } from '../domain/types';
 import { bilan, rubriquesBilan, type Controle, type LigneEtat } from './bilan';
 import { compteResultat, estANouveau, mouvements, n1Calculable } from './compte-resultat';
-import { colonneN1Saisie, exercicePrecedent, type ChiffresN1 } from './n1';
+import { colonneN1Saisie, exercicePrecedent, type ChiffresN1, type ExercicesDates } from './n1';
 import { RUBRIQUES_TFT } from './referentiel';
 
 export interface TableauFlux { lignes: LigneEtat[]; controles: Controle[] }
@@ -110,7 +110,7 @@ function colonne(ecritures: Ecriture[], comptes: Compte[], exercice: Exercice): 
  * écritures (R12). Variations FB…FE : bilan de clôture moins bilan d'ouverture (à-nouveaux de l'exercice).
  * Flux d'investissement et de financement : mouvements de l'exercice hors à-nouveaux.
  *
- * N-1 : calculé sur l'exercice précédent s'il est clôturé ou mouvemente des comptes de gestion, sinon chiffres
+ * N-1 : calculé sur l'exercice précédent (dates réelles enregistrées à sa clôture, sinon d'un an) s'il est clôturé ou mouvemente des comptes de gestion, sinon chiffres
  * saisis `n1` (totaux recalculés quand leurs composantes sont connues), sinon null — même règle que le compte
  * de résultat. Le registre `immobilisations` n'est pas lu : les acquisitions viennent des écritures.
  *
@@ -119,16 +119,16 @@ function colonne(ecritures: Ecriture[], comptes: Compte[], exercice: Exercice): 
  */
 export function tft(
   ecritures: Ecriture[], comptes: Compte[], _immobilisations: Immobilisation[], exercice: Exercice,
-  n1?: ChiffresN1, exercicesClotures: string[] = [],
+  n1?: ChiffresN1, exercicesClotures: string[] = [], exercicesDates: ExercicesDates = {},
 ): TableauFlux {
   const n = colonne(ecritures, comptes, exercice);
-  const calcule = n1Calculable(ecritures, exercice, exercicesClotures)
-    ? colonne(ecritures, comptes, exercicePrecedent(exercice)) : null;
+  const calcule = n1Calculable(ecritures, exercice, exercicesClotures, exercicesDates)
+    ? colonne(ecritures, comptes, exercicePrecedent(exercice, exercicesDates)) : null;
   const saisi = !calcule && n1 ? colonneN1Saisie('tft', n1) : null;
   const netN1 = (code: string): Montant | null =>
     calcule ? calcule.get(code)! : saisi ? saisi.get(code) ?? null : null;
 
-  const b = bilan(ecritures, comptes, exercice);
+  const b = bilan(ecritures, comptes, exercice, exercicesClotures, exercicesDates);
   const bt = b.actif.find((l) => l.code === 'BT')!;
   const dt = b.passif.find((l) => l.code === 'DT')!;
   const ecartFin = n.get('ZH')! - (bt.net - dt.net);

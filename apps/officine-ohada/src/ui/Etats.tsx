@@ -31,13 +31,18 @@ const ONGLETS: Record<Systeme, Onglet[]> = {
 
 const LIBELLE_SYSTEME: Record<Systeme, string> = { normal: 'système normal', SMT: 'SMT' };
 
-/** Exercice en cours puis exercices clôturés (du plus récent au plus ancien), chacun d'un an avant le suivant. */
+/**
+ * Exercice en cours puis exercices clôturés (du plus récent au plus ancien) : dates enregistrées à la clôture,
+ * sinon (clôture antérieure à leur enregistrement) chacun d'un an avant le suivant.
+ */
 function exercicesProposes(p: Parametres): { annee: string; exercice: Exercice }[] {
   const courante = anneeExercice(p.exercice);
   const annees = [courante, ...p.exercicesClotures.filter((a) => a !== courante).sort().reverse()];
   return annees.map((annee) => {
-    let exercice: Exercice = p.exercice;
-    for (let k = Number(courante) - Number(annee); k > 0; k -= 1) exercice = exercicePrecedent(exercice);
+    let exercice: Exercice = p.exercicesDates[annee] ?? p.exercice;
+    if (!p.exercicesDates[annee]) {
+      for (let k = Number(courante) - Number(annee); k > 0; k -= 1) exercice = exercicePrecedent(exercice, p.exercicesDates);
+    }
     return { annee, exercice };
   });
 }
@@ -97,7 +102,7 @@ export function Etats() {
   const ongletActif = onglets.find((o) => o.id === onglet) ?? onglets[0];
   const sections = sectionsEtats(etats);
   const saisieN1 = systemeChoisi === 'normal'
-    && !n1Calculable(donnees.ecritures, choix.exercice, parametres.exercicesClotures);
+    && !n1Calculable(donnees.ecritures, choix.exercice, parametres.exercicesClotures, parametres.exercicesDates);
 
   let refus = '';
   try { verifierControles(etats.controles); } catch (e) { refus = messageErreur(e, ''); }

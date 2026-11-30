@@ -273,6 +273,52 @@ describe('Depot.cloturerPeriode — fin de l\'exercice ouvert', () => {
   });
 });
 
+describe('Exercices clôturés : dates réelles', () => {
+  const venteDu = (d: Depot, date: string, montant: number) => d.ajouterOperation({
+    date, type: 'vente_jour', categorieId: 'vente_medicaments', libelle: 'Ventes',
+    montantTTC: montant, repartition: [{ modeId: 'especes', montant }], source: 'saisie',
+  });
+
+  it('enregistre les dates de chaque exercice clôturé', async () => {
+    const d = await exercice2026();
+    expect((await d.parametres()).exercicesDates).toEqual({});
+    await d.cloturerExercice(2_300_000);
+    await d.cloturerExercice(2_300_000);
+    expect((await d.parametres()).exercicesDates).toEqual({
+      2026: { debut: '2026-01-01', fin: '2026-12-31' },
+      2027: { debut: '2027-01-01', fin: '2027-12-31' },
+    });
+  });
+
+  it("premier exercice de 18 mois : l'exercice suivant reprend toutes ses écritures en N-1", async () => {
+    const d = await Depot.ouvrir(nouveau());
+    await d.enregistrerParametres({ ...(await d.parametres()), exercice: { debut: '2026-01-01', fin: '2027-06-30' } });
+    await venteDu(d, '2026-03-10', 1_000_000);
+    await venteDu(d, '2027-03-10', 500_000);
+    await d.cloturerExercice(0);
+    const p = await d.parametres();
+    expect(p.exercice).toEqual({ debut: '2027-07-01', fin: '2028-06-30' });
+    expect(p.exercicesDates).toEqual({ 2027: { debut: '2026-01-01', fin: '2027-06-30' } });
+    const etats = assemblerEtats(await d.ecritures(), await d.comptes(), [], p, p.exercice, 'normal');
+    expect(etats.compteResultat!.lignes.find((l) => l.code === 'XI')!.netN1).toBe(1_500_000);
+    expect(etats.bilan!.passif.find((l) => l.code === 'CJ')!.netN1).toBe(1_500_000);
+    expect(etats.bilan!.actif.find((l) => l.code === 'BS')!.netN1).toBe(1_500_000);
+    expect(etats.tft!.lignes.find((l) => l.code === 'ZH')!.netN1).toBe(1_500_000);
+    expect(etats.controles.filter((c) => !c.ok)).toEqual([]);
+  });
+
+  it('exercicesDates vaut {} pour des paramètres enregistrés sans ce champ (plans 1 et 2)', async () => {
+    const d = await Depot.ouvrir(nouveau());
+    const { exercicesDates: _x, ...anciens } = await d.parametres();
+    await d.appliquerDistants([{ table: 'parametres', cle: 'courant', maj: '999999999999999-0000-z', donnees: anciens }]);
+    expect((await d.parametres()).exercicesDates).toEqual({});
+    await d.appliquerDistants([{ table: 'parametres', cle: 'courant', maj: '999999999999999-0000-zz', donnees: {
+      ...anciens, exercicesDates: { 2025: { debut: '2025-01-01', fin: '2025-12-31' }, 2024: 'faux', 2023: { debut: 1 } },
+    } }]);
+    expect((await d.parametres()).exercicesDates).toEqual({ 2025: { debut: '2025-01-01', fin: '2025-12-31' } });
+  });
+});
+
 describe('Depot.parametres — exercicesClotures', () => {
   it('vaut [] pour des paramètres enregistrés sans ce champ (plans 1 et 2)', async () => {
     const d = await Depot.ouvrir(nouveau());

@@ -20,6 +20,22 @@ export function lireIdentite(valeur: unknown): Identite {
   return identite;
 }
 
+const estDateIso = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
+
+/**
+ * Dates des exercices clôturés lues depuis des paramètres stockés ou reçus : absentes → {} ; une entrée dont
+ * `debut` ou `fin` n'est pas une date AAAA-MM-JJ est ignorée.
+ */
+export function lireExercicesDates(valeur: unknown): Parametres['exercicesDates'] {
+  const dates: Parametres['exercicesDates'] = {};
+  if (typeof valeur !== 'object' || valeur === null || Array.isArray(valeur)) return dates;
+  for (const [annee, e] of Object.entries(valeur as Record<string, unknown>)) {
+    const { debut, fin } = (typeof e === 'object' && e !== null ? e : {}) as Record<string, unknown>;
+    if (estDateIso(debut) && estDateIso(fin)) dates[annee] = { debut, fin };
+  }
+  return dates;
+}
+
 export function parametresParDefaut(annee: number): Parametres {
   return {
     pays: 'GA',
@@ -40,6 +56,7 @@ export function parametresParDefaut(annee: number): Parametres {
     ],
     exercice: { debut: `${annee}-01-01`, fin: `${annee}-12-31` },
     exercicesClotures: [],
+    exercicesDates: {},
     identite: identiteParDefaut(),
   };
 }

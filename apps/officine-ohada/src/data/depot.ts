@@ -10,7 +10,7 @@ import {
 } from '../domain/immobilisations';
 import { ecritureOuverture, ID_OUVERTURE, type SoldeOuverture } from '../domain/ouverture';
 import { formaterDate, lireDate, type Montant } from '../domain/montant';
-import { lireIdentite, parametresParDefaut } from '../domain/parametres';
+import { lireExercicesDates, lireIdentite, parametresParDefaut } from '../domain/parametres';
 import { planComptableParDefaut } from '../domain/plan-comptable';
 import type { Categorie, Compte, Ecriture, Immobilisation, LigneEcriture, Operation, Parametres, TypeOperation } from '../domain/types';
 import { chiffresN1Valides, verifierChiffresN1, type ChiffresN1 } from '../domain/n1-validation';
@@ -298,14 +298,15 @@ export class Depot {
   }
 
   /**
-   * Paramètres courants ; un champ ajouté depuis les plans 1 et 2 (`exercicesClotures`, `identite`) prend sa
-   * valeur par défaut, champ par champ pour l'identité (un champ d'identité qui n'est pas du texte devient vide).
+   * Paramètres courants ; un champ ajouté depuis les plans 1 et 2 (`exercicesClotures`, `exercicesDates`,
+   * `identite`) prend sa valeur par défaut, champ par champ pour l'identité (un champ d'identité qui n'est pas du texte devient vide).
    */
   async parametres(): Promise<Stocke<Parametres>> {
     const { id: _id, ...p } = (await this.db.parametres.get('courant'))!;
     return {
       ...p,
       exercicesClotures: Array.isArray(p.exercicesClotures) ? p.exercicesClotures : [],
+      exercicesDates: lireExercicesDates(p.exercicesDates),
       identite: lireIdentite(p.identite),
     };
   }
@@ -616,7 +617,8 @@ export class Depot {
    * avec un seul `maj` (un autre appareil reçoit ou écarte la clôture d'un bloc) : écritures de clôture au `fin`
    * (variation de stock, dotations), verrou de la période jusqu'au `fin`, à-nouveaux `an-<année suivante>`
    * (classes 1 à 5 et résultat : 104 pour une entreprise individuelle, 131 bénéfice / 139 perte pour une
-   * société, sauf `compteResultat`), puis exercice suivant et exercice ajouté à `exercicesClotures`.
+   * société, sauf `compteResultat`), puis exercice suivant, exercice ajouté à `exercicesClotures` et ses dates
+   * à `exercicesDates`.
    * En ligne, refusée tant que des modifications restent à envoyer ou des refus à voir.
    */
   async cloturerExercice(stockFinal: Montant | null, options: { compteResultat?: string } = {}): Promise<{ resultat: Montant }> {
@@ -681,7 +683,10 @@ export class Depot {
       }
       // 4. Exercice suivant.
       const { maj: _maj, ...p } = parametres;
-      await db.parametres.put({ ...p, exercice: suivant, exercicesClotures: [...p.exercicesClotures, annee], id: 'courant', maj });
+      await db.parametres.put({
+        ...p, exercice: suivant, exercicesClotures: [...p.exercicesClotures, annee],
+        exercicesDates: { ...p.exercicesDates, [annee]: { debut: exercice.debut, fin: exercice.fin } }, id: 'courant', maj,
+      });
       await this.enFile('parametres', 'courant', maj);
       return { resultat };
     });

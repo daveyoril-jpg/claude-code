@@ -94,6 +94,25 @@ describe('bilan', () => {
     expect(ligne(b.actif, 'BB').netN1).toBe(2_300_000);
   });
 
+  it("premier exercice : des écritures isolées de l'année précédente ne remplacent pas le bilan d'ouverture en N-1", () => {
+    const livre = [...livre2026, ecr('isolee', '2025-12-15', [D('571', 10_000), C('70111', 10_000)], 'VT')];
+    const b = bilan(livre, comptes, ex2026);
+    expect(ligne(b.actif, 'BB').netN1).toBe(2_000_000);
+    expect(ligne(b.actif, 'BS').netN1).toBe(500_000);
+    expect(ligne(b.passif, 'CJ').netN1).toBe(0);
+    // Exercice 2025 clôturé (année ou dates enregistrées) : N-1 calculé sur ses écritures.
+    for (const clos of [bilan(livre, comptes, ex2026, ['2025']),
+      bilan(livre, comptes, ex2026, [], { 2025: { debut: '2025-01-01', fin: '2025-12-31' } })]) {
+      expect(ligne(clos.actif, 'BS').netN1).toBe(10_000);
+      expect(ligne(clos.passif, 'CJ').netN1).toBe(10_000);
+    }
+  });
+
+  it("sans bilan d'ouverture : N-1 calculé sur les écritures de l'année précédente", () => {
+    const livre = [ecr('isolee', '2025-12-15', [D('571', 10_000), C('70111', 10_000)], 'VT')];
+    expect(ligne(bilan(livre, comptes, ex2026).actif, 'BS').netN1).toBe(10_000);
+  });
+
   it("société : CJ = résultat de l'exercice seul ; le 131 non affecté est présenté en CH", () => {
     const livre = [...clotures('131'), ecr('dep27', '2027-03-01', [D('6222', 30_000), C('571', 30_000)])];
     const b = bilan(livre, comptes, ex2027);

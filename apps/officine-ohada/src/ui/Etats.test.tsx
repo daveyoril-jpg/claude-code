@@ -117,6 +117,22 @@ describe('écran États financiers', () => {
     expect(telecharger).toHaveBeenCalledWith('comptes-annuels-2026.xlsx', expect.any(ArrayBuffer));
   });
 
+  it('premier exercice court clôturé : proposé avec ses dates réelles', async () => {
+    await monter(async (d) => {
+      await d.enregistrerParametres({ ...(await d.parametres()), exercice: { debut: '2026-06-01', fin: '2026-12-31' } });
+      await d.ajouterOperation({
+        date: '2026-07-10', type: 'vente_jour', categorieId: 'vente_parapharmacie', libelle: 'Ventes',
+        montantTTC: 200000, repartition: [{ modeId: 'especes', montant: 200000 }], source: 'saisie',
+      });
+      await d.cloturerExercice(0);
+    });
+    const u = userEvent.setup();
+    await u.selectOptions(await screen.findByLabelText('Exercice'), '2026');
+    expect(await screen.findByText(/Exercice du 01\/06\/2026 au 31\/12\/2026/)).toBeTruthy();
+    await u.selectOptions(screen.getByLabelText('Exercice'), '2027');
+    expect(await screen.findByText(/Exercice du 01\/01\/2027 au 31\/12\/2027/)).toBeTruthy();
+  });
+
   it('un double appui n’enregistre les chiffres N-1 qu’une fois', async () => {
     await monter(vente);
     const ecrire = vi.spyOn(Depot.prototype, 'ecrireN1');
