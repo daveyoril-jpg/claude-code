@@ -10,7 +10,7 @@ import {
 } from '../domain/immobilisations';
 import { ecritureOuverture, ID_OUVERTURE, type SoldeOuverture } from '../domain/ouverture';
 import { formaterDate, lireDate, type Montant } from '../domain/montant';
-import { identiteParDefaut, parametresParDefaut } from '../domain/parametres';
+import { lireIdentite, parametresParDefaut } from '../domain/parametres';
 import { planComptableParDefaut } from '../domain/plan-comptable';
 import type { Categorie, Compte, Ecriture, Immobilisation, LigneEcriture, Operation, Parametres, TypeOperation } from '../domain/types';
 import { chiffresN1Valides, verifierChiffresN1, type ChiffresN1 } from '../domain/n1-validation';
@@ -299,14 +299,14 @@ export class Depot {
 
   /**
    * Paramètres courants ; un champ ajouté depuis les plans 1 et 2 (`exercicesClotures`, `identite`) prend sa
-   * valeur par défaut, champ par champ pour l'identité.
+   * valeur par défaut, champ par champ pour l'identité (un champ d'identité qui n'est pas du texte devient vide).
    */
   async parametres(): Promise<Stocke<Parametres>> {
     const { id: _id, ...p } = (await this.db.parametres.get('courant'))!;
     return {
       ...p,
       exercicesClotures: Array.isArray(p.exercicesClotures) ? p.exercicesClotures : [],
-      identite: { ...identiteParDefaut(), ...(p.identite ?? {}) },
+      identite: lireIdentite(p.identite),
     };
   }
 

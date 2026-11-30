@@ -57,6 +57,13 @@ async function textePdf(blob: Blob): Promise<string> {
   return new TextDecoder('windows-1252').decode(octets);
 }
 
+/** Textes (`x y Td (texte) Tj`) de chaque page d'un PDF non compressé ; y en points depuis le bas de la page. */
+function textesParPage(texte: string): { y: number; texte: string }[][] {
+  return texte.split('endstream').map((flux) =>
+    [...flux.matchAll(/[\d.]+ ([\d.]+) Td\n\((.*)\) Tj/g)].map((m) => ({ y: Number(m[1]), texte: m[2] })))
+    .filter((textes) => textes.length > 0);
+}
+
 const enEchec = (d: DonneesEtats): DonneesEtats => ({
   ...d,
   controles: [
@@ -108,6 +115,25 @@ describe('assemblerEtats', () => {
     expect(d.tft).toBeUndefined();
     expect(d.notes).toBeUndefined();
     expect(d.controles).toEqual(e.controles);
+  });
+});
+
+describe('contrôle réellement en échec', () => {
+  // Une charge reprise dans les à-nouveaux entre au bilan (CJ) mais pas au compte de résultat (XI).
+  const faux = [...livre, ecr('an-charge', '2026-01-01', [D('6222', 100_000), C('571', 100_000)], 'AN')];
+  const d = assemblerEtats(faux, comptes, [], parametres(), ex2026, 'normal');
+  const message = 'Contrôle en échec : Résultat du bilan = résultat du compte de résultat (écart -100\u00a0000\u00a0FCFA)';
+
+  it('le contrôle CJ = XI échoue', () => {
+    expect(d.controles.find((c) => c.libelle === 'Résultat du bilan = résultat du compte de résultat'))
+      .toEqual({ libelle: 'Résultat du bilan = résultat du compte de résultat', ok: false, ecart: -100_000 });
+  });
+
+  it('les deux exports refusent avec le message de l’écart', async () => {
+    expect(() => exporterEtatsExcel(d)).toThrow(ErreurSaisie);
+    expect(() => exporterEtatsExcel(d)).toThrow(message);
+    await expect(exporterEtatsPdf(d)).rejects.toThrow(ErreurSaisie);
+    await expect(exporterEtatsPdf(d)).rejects.toThrow(message);
   });
 });
 
@@ -202,6 +228,30 @@ describe('exporterEtatsPdf', () => {
     expect(texte.split('Pharmacie de la Lolo').length - 1).toBe(pages);
     expect(texte.split(AVERTISSEMENT).length - 1).toBe(pages);
     expect(texte).toContain(`Page ${pages} / ${pages}`);
+  });
+
+  it('découpe une longue raison sociale et place les tableaux sous l’en-tête sur chaque page', async () => {
+    const raisonSociale = 'Pharmacie Officine Centrale Mitendi Lastoursville Ogooue-Lolo Distribution Grossiste '
+      + 'Parapharmacie Orthopedie Analyses Vaccinations Conseils Dermocosmetique Herboristerie';
+    expect(raisonSociale.length).toBeGreaterThanOrEqual(150);
+    const d = normal({
+      identite: { ...parametres().identite, raisonSociale, adresse: 'Quartier Mitendi, '.repeat(8) + 'BP 12' },
+    });
+    const texte = await textePdf(await exporterEtatsPdf(d));
+    for (const mot of raisonSociale.split(' ')) expect(texte).toContain(mot);
+    const pages = textesParPage(texte);
+    expect(pages.length).toBe(Number(/\/Count (\d+)/.exec(texte)![1]));
+    for (const textes of pages) {
+      // Dernière ligne de l'en-tête, puis tout le reste (hors pied de page) au moins une ligne plus bas.
+      const basEntete = textes.find((t) => t.texte === 'Montants en FCFA')!.y;
+      const enTete = new Set(['Montants en FCFA']);
+      const corps = textes.filter((t) => t.y < basEntete && !enTete.has(t.texte) && !t.texte.startsWith('Page ')
+        && t.texte !== AVERTISSEMENT);
+      expect(corps.length).toBeGreaterThan(0);
+      for (const t of corps) expect(t.y).toBeLessThan(basEntete - 8);
+      // Plus de deux lignes de raison sociale : en-tête plus haut que l'ancien en-tête fixe.
+      expect(textes.filter((t) => raisonSociale.includes(t.texte) && t.texte.length > 10).length).toBeGreaterThanOrEqual(2);
+    }
   });
 
   it('système minimal : état des recettes et dépenses', async () => {

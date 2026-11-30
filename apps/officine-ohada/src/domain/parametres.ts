@@ -5,6 +5,21 @@ export function identiteParDefaut(): Identite {
   return { raisonSociale: '', nif: '', rccm: '', adresse: '', ville: 'Lastoursville', exploitant: '' };
 }
 
+/**
+ * Identité lue depuis des paramètres stockés ou reçus : un champ absent prend sa valeur par défaut, un champ
+ * qui n'est pas du texte devient vide.
+ */
+export function lireIdentite(valeur: unknown): Identite {
+  const stockee = typeof valeur === 'object' && valeur !== null ? (valeur as Record<string, unknown>) : {};
+  const identite = identiteParDefaut();
+  for (const cle of Object.keys(identite) as (keyof Identite)[]) {
+    if (!(cle in stockee)) continue;
+    const v = stockee[cle];
+    identite[cle] = typeof v === 'string' ? v : '';
+  }
+  return identite;
+}
+
 export function parametresParDefaut(annee: number): Parametres {
   return {
     pays: 'GA',

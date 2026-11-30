@@ -253,6 +253,23 @@ describe('Depot.parametres — identite', () => {
     await d.appliquerDistants([{ table: 'parametres', cle: 'courant', maj: '999999999999999-0000-z', donnees }]);
     expect((await d.parametres()).identite).toMatchObject({ raisonSociale: 'Pharmacie de la Lolo', ville: 'Lastoursville', nif: '' });
   });
+
+  it("vide un champ d'identité qui n'est pas du texte (données distantes)", async () => {
+    const d = await Depot.ouvrir(nouveau());
+    const p = await d.parametres();
+    const donnees = { ...p, identite: { raisonSociale: 42, nif: null, rccm: { x: 1 }, adresse: 'Mitendi', ville: false } };
+    await d.appliquerDistants([{ table: 'parametres', cle: 'courant', maj: '999999999999999-0000-z', donnees }]);
+    expect((await d.parametres()).identite).toEqual({
+      raisonSociale: '', nif: '', rccm: '', adresse: 'Mitendi', ville: '', exploitant: '',
+    });
+  });
+
+  it('identité qui n\'est pas un objet : valeurs par défaut', async () => {
+    const d = await Depot.ouvrir(nouveau());
+    const p = await d.parametres();
+    await d.appliquerDistants([{ table: 'parametres', cle: 'courant', maj: '999999999999999-0000-z', donnees: { ...p, identite: 'x' } }]);
+    expect((await d.parametres()).identite.ville).toBe('Lastoursville');
+  });
 });
 
 describe('Depot.cloturerExercice — préalables', () => {
