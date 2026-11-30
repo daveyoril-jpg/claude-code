@@ -19,9 +19,23 @@ interface Colonne { rubriques: Map<string, MontantsRubrique>; nonClasses: string
 
 const estGestion = (compte: string) => /^[6-8]/.test(compte);
 
+/** À-nouveaux (journal AN) et bilan d'ouverture : soldes repris, pas des mouvements de l'exercice. */
+export const estANouveau = (e: Ecriture) => e.journal === 'AN' || e.id === ID_OUVERTURE;
+
 /** Mouvements de l'exercice hors à-nouveaux (journal AN, bilan d'ouverture) ; écritures de clôture comprises. */
-const mouvements = (ecritures: Ecriture[], exercice: Exercice) =>
-  ecrituresDeLExercice(ecritures, exercice).filter((e) => e.journal !== 'AN' && e.id !== ID_OUVERTURE);
+export const mouvements = (ecritures: Ecriture[], exercice: Exercice) =>
+  ecrituresDeLExercice(ecritures, exercice).filter((e) => !estANouveau(e));
+
+/**
+ * Les chiffres N-1 des états de flux (compte de résultat, TFT) se calculent sur l'exercice précédent quand il
+ * est clôturé (année dans `exercicesClotures`) ou que ses écritures mouvementent des comptes de gestion
+ * (classes 6 à 8) ; sinon ils sont saisis à la main.
+ */
+export function n1Calculable(ecritures: Ecriture[], exercice: Exercice, exercicesClotures: string[]): boolean {
+  const precedent = exercicePrecedent(exercice);
+  return exercicesClotures.includes(anneeExercice(precedent))
+    || mouvements(ecritures, precedent).some((e) => e.lignes.some((l) => estGestion(l.compte)));
+}
 
 function colonne(ecritures: Ecriture[], comptes: Compte[]): Colonne {
   const lignes = balance(ecritures, comptes).lignes.filter((l) => estGestion(l.compte));
@@ -47,10 +61,8 @@ export function compteResultat(
 ): CompteResultat {
   const n = colonne(mouvements(ecritures, exercice), comptes);
   const precedent = exercicePrecedent(exercice);
-  const precedentes = mouvements(ecritures, precedent);
-  const aCalculer = exercicesClotures.includes(anneeExercice(precedent))
-    || precedentes.some((e) => e.lignes.some((l) => estGestion(l.compte)));
-  const calcule = aCalculer ? colonne(precedentes, comptes) : null;
+  const calcule = n1Calculable(ecritures, exercice, exercicesClotures)
+    ? colonne(mouvements(ecritures, precedent), comptes) : null;
   const saisi = !calcule && n1 ? colonneN1Saisie('resultat', n1) : null;
   const netN1 = (code: string): Montant | null =>
     calcule ? calcule.rubriques.get(code)!.net : saisi ? saisi.get(code) ?? null : null;

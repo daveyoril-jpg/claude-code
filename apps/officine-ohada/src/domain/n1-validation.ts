@@ -1,6 +1,6 @@
 import { ErreurSaisie } from './ecritures';
 import type { Montant } from './montant';
-import { RUBRIQUES } from '../etats/referentiel';
+import { RUBRIQUES, RUBRIQUES_TFT } from '../etats/referentiel';
 
 /**
  * Validation des chiffres N-1 saisis à la main (meta synchronisée `n1:<année>`), utilisée par le dépôt.
@@ -10,8 +10,8 @@ import { RUBRIQUES } from '../etats/referentiel';
 /** Chiffres N-1 saisis, par code de rubrique. */
 export type ChiffresN1 = Record<string, Montant>;
 
-/** Codes de rubrique admis pour une saisie N-1 (ceux du référentiel). */
-const CODES_N1 = new Set(RUBRIQUES.map((r) => r.code));
+/** Codes de rubrique admis pour une saisie N-1 (ceux du référentiel, tableau des flux de trésorerie compris). */
+const CODES_N1 = new Set([...RUBRIQUES, ...RUBRIQUES_TFT].map((r) => r.code));
 
 /** Vérifie des chiffres N-1 saisis : codes du référentiel, montants entiers (positifs ou négatifs). */
 export function verifierChiffresN1(valeurs: unknown): asserts valeurs is ChiffresN1 {

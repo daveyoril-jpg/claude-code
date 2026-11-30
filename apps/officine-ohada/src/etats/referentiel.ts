@@ -1,6 +1,7 @@
 /**
  * Rubriques officielles des états financiers SYSCOHADA révisé (AUDCIF 2017, système normal) :
- * bilan actif (AD…BZ), bilan passif (CA…DZ) et compte de résultat (TA…XI), dans l'ordre d'affichage.
+ * bilan actif (AD…BZ), bilan passif (CA…DZ), compte de résultat (TA…XI) et, à part, tableau des flux de
+ * trésorerie (ZA…ZH, `RUBRIQUES_TFT`), dans l'ordre d'affichage.
  *
  * Une rubrique est alimentée soit par des règles de comptes (`regles`), soit par une formule
  * (`formule` : somme signée d'autres rubriques du même état — totaux et soldes intermédiaires).
@@ -12,7 +13,7 @@
  * l'excluent pas et dont le sens est compatible avec le solde, on retient le préfixe le plus long.
  */
 
-export type Etat = 'actif' | 'passif' | 'resultat';
+export type Etat = 'actif' | 'passif' | 'resultat' | 'tft';
 
 export interface RegleCompte {
   prefixe: string;
@@ -185,3 +186,40 @@ export const RUBRIQUES: Rubrique[] = [...ACTIF, ...PASSIF, ...RESULTAT];
 
 /** Produits : codes T* ; montant = crédit − débit. Les autres rubriques de résultat sont des charges. */
 export const estProduit = (r: Rubrique): boolean => r.etat === 'resultat' && r.code.startsWith('T');
+
+const f = r('tft');
+const tf = t('tft');
+
+/**
+ * Tableau des flux de trésorerie (ZA…ZH). Les lignes de flux (FA…FQ) n'ont pas de règle de comptes : `tft`
+ * les calcule (variations du bilan, mouvements de l'exercice). Montants positifs, le sens est porté par la
+ * formule du total : une augmentation d'actif (FB, FC, FD) ou un décaissement (FF…FH, FM, FN, FQ) diminue la
+ * trésorerie. Hors `RUBRIQUES` : la classification de la balance ne les concerne pas.
+ */
+export const RUBRIQUES_TFT: Rubrique[] = [
+  f('ZA', 'Trésorerie nette au 1er janvier (trésorerie actif − trésorerie passif d’ouverture)', []),
+  f('FA', 'Capacité d’autofinancement globale (CAFG)', []),
+  f('FB', '− Actif circulant HAO', []),
+  f('FC', '− Variation des stocks', []),
+  f('FD', '− Variation des créances', []),
+  f('FE', '+ Variation du passif circulant', []),
+  tf('ZB', 'Flux de trésorerie provenant des activités opérationnelles', [...somme('FA'), ...moins('FB', 'FC', 'FD'), ...somme('FE')]),
+  f('FF', '− Décaissements liés aux acquisitions d’immobilisations incorporelles', []),
+  f('FG', '− Décaissements liés aux acquisitions d’immobilisations corporelles', []),
+  f('FH', '− Décaissements liés aux acquisitions d’immobilisations financières', []),
+  f('FI', '+ Encaissements liés aux cessions d’immobilisations incorporelles et corporelles', []),
+  f('FJ', '+ Encaissements liés aux cessions d’immobilisations financières', []),
+  tf('ZC', 'Flux de trésorerie provenant des activités d’investissement', [...moins('FF', 'FG', 'FH'), ...somme('FI', 'FJ')]),
+  f('FK', '+ Augmentations de capital par apports nouveaux', []),
+  f('FL', '+ Subventions d’investissement reçues', []),
+  f('FM', '− Prélèvements sur le capital', []),
+  f('FN', '− Dividendes versés', []),
+  tf('ZD', 'Flux de trésorerie provenant des capitaux propres', [...somme('FK', 'FL'), ...moins('FM', 'FN')]),
+  f('FO', '+ Emprunts', []),
+  f('FP', '+ Autres dettes financières', []),
+  f('FQ', '− Remboursements des emprunts et autres dettes financières', []),
+  tf('ZE', 'Flux de trésorerie provenant des capitaux étrangers', [...somme('FO', 'FP'), ...moins('FQ')]),
+  tf('ZF', 'Flux de trésorerie provenant des activités de financement', somme('ZD', 'ZE')),
+  tf('ZG', 'VARIATION DE LA TRÉSORERIE NETTE DE LA PÉRIODE', somme('ZB', 'ZC', 'ZF')),
+  tf('ZH', 'Trésorerie nette au 31 décembre', somme('ZG', 'ZA')),
+];

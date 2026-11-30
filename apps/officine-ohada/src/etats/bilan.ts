@@ -71,6 +71,10 @@ function colonneN1(ecritures: Ecriture[], comptes: Compte[], exercice: Exercice,
   return aNouveaux.length > 0 ? colonne(aNouveaux, comptes) : null;
 }
 
+/** Rubriques du bilan (montants nets, colonne N) d'un jeu d'écritures déjà limité : voir `colonne`. */
+export const rubriquesBilan = (ecritures: Ecriture[], comptes: Compte[]): Map<string, MontantsRubrique> =>
+  colonne(ecritures, comptes).rubriques;
+
 function lignesEtat(etat: Etat, n: Colonne, n1: Colonne | null): LigneEtat[] {
   return RUBRIQUES.filter((r) => r.etat === etat).map((r) => {
     const m = n.rubriques.get(r.code)!;

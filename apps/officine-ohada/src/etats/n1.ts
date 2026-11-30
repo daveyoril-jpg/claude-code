@@ -1,7 +1,7 @@
 import type { Exercice } from '../domain/cloture';
 import type { ChiffresN1 } from '../domain/n1-validation';
 import type { Montant } from '../domain/montant';
-import { RUBRIQUES, type Etat, type Rubrique } from './referentiel';
+import { RUBRIQUES, RUBRIQUES_TFT, type Etat, type Rubrique } from './referentiel';
 
 /**
  * Chiffres N-1 : exercice précédent et chiffres saisis à la main (premier exercice seulement, quand les
@@ -26,7 +26,8 @@ export { chiffresN1Valides, verifierChiffresN1, type ChiffresN1 } from '../domai
  * tout le reste est null (affiché « — »).
  */
 export function colonneN1Saisie(etat: Etat, saisis: ChiffresN1): Map<string, Montant | null> {
-  const parCode = new Map(RUBRIQUES.map((r) => [r.code, r]));
+  const rubriques = [...RUBRIQUES, ...RUBRIQUES_TFT];
+  const parCode = new Map(rubriques.map((r) => [r.code, r]));
   const resultat = new Map<string, Montant | null>();
   const valeur = (r: Rubrique): Montant | null => {
     if (resultat.has(r.code)) return resultat.get(r.code)!;
@@ -43,6 +44,6 @@ export function colonneN1Saisie(etat: Etat, saisis: ChiffresN1): Map<string, Mon
     resultat.set(r.code, v);
     return v;
   };
-  for (const r of RUBRIQUES) if (r.etat === etat) valeur(r);
+  for (const r of rubriques) if (r.etat === etat) valeur(r);
   return resultat;
 }
