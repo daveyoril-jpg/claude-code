@@ -39,10 +39,10 @@ function exercicesProposes(p: Parametres): { annee: string; exercice: Exercice }
   const courante = anneeExercice(p.exercice);
   const annees = [courante, ...p.exercicesClotures.filter((a) => a !== courante).sort().reverse()];
   return annees.map((annee) => {
-    let exercice: Exercice = p.exercicesDates[annee] ?? p.exercice;
-    if (!p.exercicesDates[annee]) {
-      for (let k = Number(courante) - Number(annee); k > 0; k -= 1) exercice = exercicePrecedent(exercice, p.exercicesDates);
-    }
+    const enregistre = p.exercicesDates[annee];
+    if (enregistre) return { annee, exercice: enregistre };
+    let exercice: Exercice = p.exercice;
+    for (let k = Number(courante) - Number(annee); k > 0; k -= 1) exercice = exercicePrecedent(exercice, p.exercicesDates);
     return { annee, exercice };
   });
 }
