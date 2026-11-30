@@ -2,10 +2,19 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { useDepot, useVersion } from '../DepotContext';
 import { formaterMontant, lireDate, lireMontant, type Montant } from '../../domain/montant';
 import { proposerSysteme } from '../../domain/parametres';
-import type { Parametres } from '../../domain/types';
+import type { Identite, Parametres } from '../../domain/types';
 import { messageErreur } from './outils';
 
 interface Props { parametres: Parametres; caHT: Montant }
+
+const CHAMPS_IDENTITE: { cle: keyof Identite; libelle: string }[] = [
+  { cle: 'raisonSociale', libelle: 'Raison sociale' },
+  { cle: 'nif', libelle: 'NIF' },
+  { cle: 'rccm', libelle: 'RCCM' },
+  { cle: 'adresse', libelle: 'Adresse' },
+  { cle: 'ville', libelle: 'Ville' },
+  { cle: 'exploitant', libelle: "Nom de l'exploitant" },
+];
 
 export function General({ parametres, caHT }: Props) {
   const depot = useDepot();
@@ -20,12 +29,13 @@ export function General({ parametres, caHT }: Props) {
   const [source, setSource] = useState(parametres.tvaMedicaments.source);
   const [debut, setDebut] = useState(parametres.exercice.debut);
   const [fin, setFin] = useState(parametres.exercice.fin);
+  const [identite, setIdentite] = useState(parametres.identite);
   const [erreur, setErreur] = useState('');
   const [message, setMessage] = useState('');
 
   const signature = JSON.stringify([
     parametres.forme, parametres.regime, parametres.systeme, parametres.seuilSMT, parametres.tauxTVA,
-    parametres.tvaMedicaments, parametres.exercice,
+    parametres.tvaMedicaments, parametres.exercice, parametres.identite,
   ]);
   // Ne réinitialise le formulaire que si les valeurs enregistrées ont réellement changé.
   useEffect(() => {
@@ -39,6 +49,7 @@ export function General({ parametres, caHT }: Props) {
     setSource(parametres.tvaMedicaments.source);
     setDebut(parametres.exercice.debut);
     setFin(parametres.exercice.fin);
+    setIdentite(parametres.identite);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signature]);
 
@@ -58,6 +69,8 @@ export function General({ parametres, caHT }: Props) {
     const d = lireDate(debut);
     const f = lireDate(fin);
     if (!d || !f || d > f) return setErreur("Indiquez un exercice valide (début avant fin).");
+    const saisie = { ...identite };
+    for (const { cle } of CHAMPS_IDENTITE) saisie[cle] = saisie[cle].trim();
     try {
       const courants = await depot.parametres();
       await depot.enregistrerParametres({
@@ -65,6 +78,7 @@ export function General({ parametres, caHT }: Props) {
         forme, regime, systeme, seuilSMT, tauxTVA,
         tvaMedicaments: { statut: statutMedicaments, aVerifier, source: source.trim() },
         exercice: { debut: d, fin: f },
+        identite: saisie,
       });
       setMessage('Paramètres enregistrés');
       rafraichir();
@@ -75,6 +89,15 @@ export function General({ parametres, caHT }: Props) {
 
   return (
     <form className="carte formulaire" onSubmit={enregistrer} noValidate>
+      <h2>Identité de l'officine</h2>
+      <p className="aide">Reprise en en-tête des états financiers exportés.</p>
+      {CHAMPS_IDENTITE.map(({ cle, libelle }) => (
+        <label className="champ" key={cle}>
+          <span>{libelle}</span>
+          <input type="text" value={identite[cle]} onChange={(e) => setIdentite({ ...identite, [cle]: e.target.value })} />
+        </label>
+      ))}
+
       <h2>Entreprise et fiscalité</h2>
       <label className="champ">
         <span>Forme juridique</span>

@@ -236,6 +236,25 @@ describe('Depot.parametres — exercicesClotures', () => {
   });
 });
 
+describe('Depot.parametres — identite', () => {
+  it('prend les valeurs par défaut pour des paramètres enregistrés sans ce champ (plans 1 et 2)', async () => {
+    const d = await Depot.ouvrir(nouveau());
+    const { identite: _x, ...anciens } = await d.parametres();
+    await d.appliquerDistants([{ table: 'parametres', cle: 'courant', maj: '999999999999999-0000-z', donnees: anciens }]);
+    expect((await d.parametres()).identite).toEqual({
+      raisonSociale: '', nif: '', rccm: '', adresse: '', ville: 'Lastoursville', exploitant: '',
+    });
+  });
+
+  it('complète une identité partielle sans écraser les champs présents', async () => {
+    const d = await Depot.ouvrir(nouveau());
+    const p = await d.parametres();
+    const donnees = { ...p, identite: { raisonSociale: 'Pharmacie de la Lolo' } };
+    await d.appliquerDistants([{ table: 'parametres', cle: 'courant', maj: '999999999999999-0000-z', donnees }]);
+    expect((await d.parametres()).identite).toMatchObject({ raisonSociale: 'Pharmacie de la Lolo', ville: 'Lastoursville', nif: '' });
+  });
+});
+
 describe('Depot.cloturerExercice — préalables', () => {
   it('premier exercice : refuse les écritures antérieures au début, hors bilan d\'ouverture', async () => {
     const d = await exercice2026();

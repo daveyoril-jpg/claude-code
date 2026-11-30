@@ -36,6 +36,29 @@ describe('écran Paramètres', () => {
     expect(((await screen.findByLabelText('Régime fiscal')) as HTMLSelectElement).value).toBe('reel_normal');
   });
 
+  it("enregistre l'identité de l'officine (ville Lastoursville par défaut)", async () => {
+    const nom = nomBase();
+    const depot = await Depot.ouvrir(nom);
+    monter(nom);
+    const u = userEvent.setup();
+    expect(await screen.findByRole('heading', { name: "Identité de l'officine" })).toBeTruthy();
+    expect((screen.getByLabelText('Ville') as HTMLInputElement).value).toBe('Lastoursville');
+    await u.type(screen.getByLabelText('Raison sociale'), 'Pharmacie de la Lolo');
+    await u.type(screen.getByLabelText('NIF'), '202601234A');
+    await u.type(screen.getByLabelText('RCCM'), 'GA-LBV-2026-A-0042');
+    await u.type(screen.getByLabelText('Adresse'), 'Quartier Mitendi');
+    await u.type(screen.getByLabelText("Nom de l'exploitant"), 'Dr Nzamba');
+    await u.click(screen.getByRole('button', { name: 'Enregistrer les paramètres' }));
+    await screen.findByText('Paramètres enregistrés');
+    expect((await depot.parametres()).identite).toEqual({
+      raisonSociale: 'Pharmacie de la Lolo', nif: '202601234A', rccm: 'GA-LBV-2026-A-0042',
+      adresse: 'Quartier Mitendi', ville: 'Lastoursville', exploitant: 'Dr Nzamba',
+    });
+    cleanup();
+    monter(nom);
+    expect(((await screen.findByLabelText('Raison sociale')) as HTMLInputElement).value).toBe('Pharmacie de la Lolo');
+  });
+
   it('montre la proposition SMT/normal avec le CA de l\'exercice', async () => {
     const nom = nomBase();
     const depot = await Depot.ouvrir(nom);

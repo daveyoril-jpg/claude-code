@@ -18,6 +18,16 @@ export interface Categorie {
   medicament?: boolean;
 }
 
+/** Identité de l'officine, reprise en en-tête des états exportés. */
+export interface Identite {
+  raisonSociale: string;
+  nif: string;
+  rccm: string;
+  adresse: string;
+  ville: string;
+  exploitant: string;
+}
+
 export interface Parametres {
   pays: 'GA';
   forme: 'entreprise_individuelle' | 'societe';
@@ -30,6 +40,7 @@ export interface Parametres {
   exercice: { debut: string; fin: string };
   /** Années (celle de la date de fin) des exercices clôturés, dans l'ordre des clôtures. */
   exercicesClotures: string[];
+  identite: Identite;
 }
 
 export interface Operation {

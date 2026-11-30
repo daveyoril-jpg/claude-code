@@ -1,5 +1,9 @@
 import type { Montant } from './montant';
-import type { Parametres } from './types';
+import type { Identite, Parametres } from './types';
+
+export function identiteParDefaut(): Identite {
+  return { raisonSociale: '', nif: '', rccm: '', adresse: '', ville: 'Lastoursville', exploitant: '' };
+}
 
 export function parametresParDefaut(annee: number): Parametres {
   return {
@@ -21,6 +25,7 @@ export function parametresParDefaut(annee: number): Parametres {
     ],
     exercice: { debut: `${annee}-01-01`, fin: `${annee}-12-31` },
     exercicesClotures: [],
+    identite: identiteParDefaut(),
   };
 }
 
