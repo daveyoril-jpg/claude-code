@@ -210,6 +210,9 @@ begin
   perform tests.refus_attendu(tests.x(),
     '[{"table":"meta","cle":"dateCloture","maj":"999999999999999-0000-c","donnees":{"cle":"dateCloture","valeur":"2025-12-31"}}]',
     '[{"table":"meta","cle":"dateCloture","motif":"role_insuffisant"}]', 'C ne peut pas changer la date de clôture');
+  perform tests.refus_attendu(tests.x(),
+    '[{"table":"meta","cle":"n1:2026","maj":"999999999999999-0000-c","donnees":{"cle":"n1:2026","valeur":{"TA":1}}}]',
+    '[{"table":"meta","cle":"n1:2026","motif":"role_insuffisant"}]', 'C ne peut pas saisir de chiffres N-1');
   -- Les changements acceptés d'un lot sont écrits, les refusés ne le sont pas.
   perform tests.refus_attendu(tests.x(),
     '[{"table":"operations","cle":"op-lot","maj":"000000000000031-0000-c","donnees":{"date":"2026-05-01"}},
@@ -638,6 +641,34 @@ begin
     (select donnees is null from enregistrements
       where officine_id = tests.x() and table_nom = 'immobilisations' and cle = 'immo-d'),
     'la suppression de A est enregistrée');
+end
+$$;
+
+-- 10 ter. Chiffres N-1 saisis (meta n1:<année>) ------------------------------
+-- Acceptés du comptable et du propriétaire (la saisie est refusée, section 4).
+:en_D
+do $$
+begin
+  perform tests.refus_attendu(tests.x(), '[
+    {"table":"meta","cle":"n1:2026","maj":"000000000000090-0000-d","donnees":{"cle":"n1:2026","valeur":{"TA":40000000,"RB":-500000}}}
+  ]', '[]', 'D saisit des chiffres N-1');
+  perform tests.verifier(
+    (select donnees->'valeur' = '{"TA":40000000,"RB":-500000}'::jsonb and donnees->>'maj' = '000000000000090-0000-d'
+       from enregistrements where officine_id = tests.x() and table_nom = 'meta' and cle = 'n1:2026'),
+    'chiffres N-1 de D stockés');
+end
+$$;
+
+:en_A
+do $$
+begin
+  perform tests.refus_attendu(tests.x(), '[
+    {"table":"meta","cle":"n1:2026","maj":"000000000000090-0001-a","donnees":{"cle":"n1:2026","valeur":{"TA":41000000}}}
+  ]', '[]', 'A corrige les chiffres N-1');
+  perform tests.verifier(
+    (select donnees->'valeur' = '{"TA":41000000}'::jsonb
+       from enregistrements where officine_id = tests.x() and table_nom = 'meta' and cle = 'n1:2026'),
+    'chiffres N-1 de A stockés');
 end
 $$;
 

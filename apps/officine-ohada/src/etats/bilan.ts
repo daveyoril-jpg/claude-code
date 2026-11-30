@@ -3,6 +3,7 @@ import { ecrituresDeLExercice, type Exercice } from '../domain/cloture';
 import type { Montant } from '../domain/montant';
 import type { Compte, Ecriture } from '../domain/types';
 import { classer, type MontantsRubrique } from './classement';
+import { exercicePrecedent } from './n1';
 import { RUBRIQUES, type Etat } from './referentiel';
 
 export interface LigneEtat {
@@ -56,16 +57,6 @@ function colonne(ecritures: Ecriture[], comptes: Compte[]): Colonne {
   }
   const { rubriques, nonClasses } = classer(auBilan);
   return { rubriques, nonClasses: auBilan.filter((l) => nonClasses.includes(l.compte)) };
-}
-
-const JOUR_MS = 86_400_000;
-
-/** Exercice d'un an qui finit la veille du début de `e`. */
-function exercicePrecedent(e: Exercice): Exercice {
-  const debutN = Date.parse(`${e.debut}T00:00:00Z`);
-  const debut = new Date(debutN);
-  debut.setUTCFullYear(debut.getUTCFullYear() - 1);
-  return { debut: debut.toISOString().slice(0, 10), fin: new Date(debutN - JOUR_MS).toISOString().slice(0, 10) };
 }
 
 /**

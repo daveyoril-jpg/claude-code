@@ -13,6 +13,7 @@ import { formaterDate, lireDate, type Montant } from '../domain/montant';
 import { parametresParDefaut } from '../domain/parametres';
 import { planComptableParDefaut } from '../domain/plan-comptable';
 import type { Categorie, Compte, Ecriture, Immobilisation, LigneEcriture, Operation, Parametres, TypeOperation } from '../domain/types';
+import { chiffresN1Valides, verifierChiffresN1, type ChiffresN1 } from '../etats/n1';
 import { Horloge, MAJ_DEFAUT, type EntreeFile, type NomTable } from '../sync/horloge';
 import type { Changement, Refus } from '../sync/serveur';
 
@@ -22,8 +23,10 @@ const CLE_OFFICINE = 'officineId';
 const CLE_CURSEUR = 'curseurSync';
 /** Refus du serveur pas encore vus par l'utilisateur (liste de RefusEnregistre). */
 const CLE_REFUS = 'refusSync';
-/** Seule clé meta partagée entre appareils ; toutes les autres restent locales. */
-const META_SYNCHRONISEES = new Set([CLE_CLOTURE]);
+/** Chiffres N-1 saisis pour l'exercice d'une année : clé `n1:<année>`. */
+const PREFIXE_N1 = 'n1:';
+/** Clés meta partagées entre appareils (clôture, chiffres N-1) ; toutes les autres restent locales. */
+const estMetaSynchronisee = (cle: string) => cle === CLE_CLOTURE || cle.startsWith(PREFIXE_N1);
 /** Rattachement de l'appareil à une officine en ligne. */
 const CLES_OFFICINE = [CLE_OFFICINE, 'roleOfficine', CLE_CURSEUR, CLE_REFUS];
 /** Clés propres à cet appareil : jamais reprises d'une sauvegarde, conservées à la restauration. */
@@ -94,6 +97,7 @@ export class Depot {
       await Promise.all([db.operations.clear(), db.ecritures.clear(), db.immobilisations.clear()]);
       await Depot.reinitialiserReglages(db);
       await db.meta.bulkDelete([CLE_CLOTURE, ...CLES_OFFICINE]);
+      await db.meta.where('cle').startsWith(PREFIXE_N1).delete();
     });
   }
 
@@ -107,6 +111,7 @@ export class Depot {
       await Depot.reinitialiserReglages(db);
       await db.immobilisations.clear();
       await db.meta.bulkDelete([CLE_CLOTURE, CLE_CURSEUR, CLE_REFUS]);
+      await db.meta.where('cle').startsWith(PREFIXE_N1).delete();
       await db.file_sync.clear();
     });
   }
@@ -158,13 +163,13 @@ export class Depot {
    * de changements appliqués. Une version locale au `maj` supérieur ou égal l'emporte, y compris une
    * suppression encore en file. Une opération et ses écritures de même `maj`
    * sont appliquées ou ignorées ensemble, selon l'opération locale. Pas de verrou de période :
-   * le serveur l'a déjà appliqué. Seule la clé meta `dateCloture` est acceptée ; elle ne recule ni ne
-   * disparaît jamais : une date plus tardive l'emporte quel que soit son `maj`.
+   * le serveur l'a déjà appliqué. Seules les clés meta `dateCloture` et `n1:<année>` sont acceptées ; la
+   * clôture ne recule ni ne disparaît jamais : une date plus tardive l'emporte quel que soit son `maj`.
    */
   async appliquerDistants(changements: Changement[]): Promise<number> {
     const { db } = this;
     const acceptes = changements.filter((c) => TABLES_DONNEES.includes(c.table)
-      && (c.table !== 'meta' || META_SYNCHRONISEES.has(c.cle)));
+      && (c.table !== 'meta' || estMetaSynchronisee(c.cle)));
     let appliques = 0;
     await db.transaction('rw', [...TABLES_DONNEES.map((t) => db.table(t)), db.file_sync], async () => {
       // Version locale : l'enregistrement, ou à défaut une suppression en attente d'envoi (son plus grand `maj`).
@@ -221,7 +226,7 @@ export class Depot {
   async appliquerRefus(refus: Refus[], versions: Changement[]): Promise<void> {
     const { db } = this;
     const forcees = versions.filter((v) => TABLES_DONNEES.includes(v.table)
-      && (v.table !== 'meta' || META_SYNCHRONISEES.has(v.cle)));
+      && (v.table !== 'meta' || estMetaSynchronisee(v.cle)));
     const serveur = new Map(forcees.map((v) => [`${v.table}\u0000${v.cle}`, v.donnees as Record<string, unknown> | null]));
     await db.transaction('rw', [...TABLES_DONNEES.map((t) => db.table(t)), db.file_sync], async () => {
       const operationsRefusees = new Set(refus.filter((r) => r.table === 'operations').map((r) => r.cle));
@@ -285,7 +290,7 @@ export class Depot {
         ...(await db.operations.toArray()).map((l) => ({ table: 'operations' as const, cle: l.id, maj: l.maj })),
         ...(await db.ecritures.toArray()).map((l) => ({ table: 'ecritures' as const, cle: l.id, maj: l.maj })),
         ...(await db.immobilisations.toArray()).map((l) => ({ table: 'immobilisations' as const, cle: l.id, maj: l.maj })),
-        ...(await db.meta.toArray()).filter((l) => META_SYNCHRONISEES.has(l.cle))
+        ...(await db.meta.toArray()).filter((l) => estMetaSynchronisee(l.cle))
           .map((l) => ({ table: 'meta' as const, cle: l.cle, maj: l.maj })),
       ];
       await db.file_sync.bulkAdd(entrees);
@@ -334,8 +339,23 @@ export class Depot {
     await this.db.transaction('rw', [this.db.meta, this.db.file_sync], async () => {
       const maj = this.horloge.suivant();
       await this.db.meta.put({ cle, valeur, maj });
-      if (META_SYNCHRONISEES.has(cle)) await this.enFile('meta', cle, maj);
+      if (estMetaSynchronisee(cle)) await this.enFile('meta', cle, maj);
     });
+  }
+
+  /** Chiffres N-1 saisis pour les états de l'exercice `annee` (année de sa fin) ; null si aucun. */
+  async lireN1(annee: string): Promise<ChiffresN1 | null> {
+    return chiffresN1Valides(await this.lireMeta(PREFIXE_N1 + annee));
+  }
+
+  /**
+   * Enregistre (et synchronise) les chiffres N-1 de l'exercice `annee`, utilisés quand les écritures de
+   * l'exercice précédent ne sont pas dans l'application : codes du référentiel, montants entiers.
+   */
+  async ecrireN1(annee: string, valeurs: ChiffresN1): Promise<void> {
+    if (!/^\d{4}$/.test(annee)) throw new ErreurSaisie(`Année invalide : ${annee}.`);
+    verifierChiffresN1(valeurs);
+    await this.ecrireMeta(PREFIXE_N1 + annee, { ...valeurs });
   }
 
   async dateCloture(): Promise<string | null> {
